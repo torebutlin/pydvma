@@ -1,6 +1,7 @@
 import { get } from 'svelte/store';
 import { expect, test } from 'vitest';
 import { createViewState } from '../../src/lib/stores/viewstate';
+import type { GridLevel } from '../../src/lib/plot/ticks';
 
 test('axis ranges are per-view and restored on return', () => {
   const vs = createViewState();
@@ -608,4 +609,42 @@ test('relaxToAuto targets one view; the others keep their ranges', () => {
   expect(get(vs.current).range).toEqual({ x: [0, 1], y: [-1, 1] });
   vs.activate('tf');
   expect(get(vs.current).range).toEqual({ x: [10, 20], y: null });
+});
+
+test('setGrid sets the active view only, clamps, and is not history', () => {
+  const vs = createViewState();
+  vs.activate('frequency');
+  vs.setGrid(1);
+  expect(get(vs.current).grid).toBe(1);
+  expect(get(vs.current).history).toEqual([]);
+  vs.setGrid(5 as GridLevel);
+  expect(get(vs.current).grid).toBe(2);
+  vs.activate('time');
+  expect(get(vs.current).grid).toBe(0);
+});
+
+test('a zoom keeps the grid level', () => {
+  const vs = createViewState();
+  vs.setGrid(-1);
+  vs.setRange('time', { x: [0, 1], y: null });
+  vs.autoFit('time');
+  expect(get(vs.current).grid).toBe(-1);
+});
+
+test('restore keeps a valid grid and defaults a missing or invalid one to auto', () => {
+  const vs = createViewState();
+  vs.setGrid(2);
+  const snap = JSON.parse(JSON.stringify(vs.serialize()));
+  const vs2 = createViewState();
+  vs2.restore(snap);
+  expect(get(vs2.current).grid).toBe(2);
+  delete snap.views.time.grid;
+  vs2.restore(snap);
+  expect(get(vs2.current).grid).toBe(0);
+  snap.views.time.grid = 7;
+  vs2.restore(snap);
+  expect(get(vs2.current).grid).toBe(0);
+  snap.views.time.grid = 'fine';
+  vs2.restore(snap);
+  expect(get(vs2.current).grid).toBe(0);
 });

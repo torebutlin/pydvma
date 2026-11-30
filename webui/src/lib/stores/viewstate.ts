@@ -1,4 +1,5 @@
 import { derived, writable, get } from 'svelte/store';
+import { GRID_LEVELS, type GridLevel } from '../plot/ticks';
 
 /** The four plot views the GUI can display. */
 export type ViewId = 'time' | 'frequency' | 'tf' | 'sono';
@@ -113,9 +114,17 @@ export interface ViewSlice {
   sonoMethodAxes: Record<SonoMethod, SonoAxisMemo | null>;   // sono: each method's last freq axis
   // ── frequency navigator (2026-07-11 design) ──
   navigator: boolean | null;         // freq-navigator visibility override; null = auto
+  /**
+   * Grid density for this view: −1 coarse, 0 auto (default), 1 fine, 2 finest.
+   * Passed to the plot builder as `PlotModel.grid` (tick engine) and printed
+   * by Save Figure. A display mode like `legend`: serialized, never in undo
+   * history, kept by zooms and auto-fits.
+   */
+  grid: GridLevel;
 }
 
 const fresh = (): ViewSlice => ({
+  grid: 0,
   range: { x: null, y: null }, history: [], future: [],
   plotType: 'mag', coherence: true, blaSigma: true,
   // Default to the BOTTOM-RIGHT (se) — Tore's round-7b call. (History: the
@@ -394,6 +403,16 @@ export function createViewState() {
    * Scoped to the active view (like `setPlotType`) because it is only
    * ever driven from the active view's toolbar/card.
    */
+  /**
+   * Set the ACTIVE view's grid density (−1 coarse … 2 finest; out-of-range
+   * values clamp, non-numbers fall back to auto). A display mode: no history
+   * entry, and zooms/auto-fits leave it alone.
+   */
+  function setGrid(level: GridLevel) {
+    const n = Number(level);
+    const g = (Number.isFinite(n) ? Math.max(GRID_LEVELS[0], Math.min(GRID_LEVELS[GRID_LEVELS.length - 1], Math.round(n))) : 0) as GridLevel;
+    patch(get(active), v => ({ ...v, grid: g }));
+  }
   function setXScale(s: AxisScale) { patch(get(active), v => ({ ...v, xScale: s })); }
 
   /**
@@ -512,6 +531,8 @@ export function createViewState() {
       // saved placement but restores `compact: false` (never undefined).
       slice.legend = { ...fresh().legend,
         ...(slice.legend && typeof slice.legend === 'object' ? slice.legend : {}) };
+      // A missing or invalid grid level (pre-grid snapshots) restores as auto.
+      if (!(GRID_LEVELS as readonly unknown[]).includes(slice.grid)) slice.grid = 0;
       // Same for the per-method sono axis memos: keep the valid ones only.
       const memos = (slice.sonoMethodAxes && typeof slice.sonoMethodAxes === 'object'
         ? slice.sonoMethodAxes : {}) as Partial<Record<SonoMethod, unknown>>;
@@ -539,7 +560,7 @@ export function createViewState() {
     activate, setRange, back, forward, autoFit, relaxToAuto,
     beginTransient, setRangeLive, commitTransient, cancelTransient,
     setNyquistRange, setPhaseRange, setBodePhaseRange, setCoherenceAuto,
-    setPlotType, setCoherence, setBlaSigma, setXScale, setYScale,
+    setPlotType, setCoherence, setBlaSigma, setGrid, setXScale, setYScale,
     setSonoFreqScale, switchSonoMethod, setSonoColour, setLegend, setFreqScope, setNavigator,
     serialize, restore,
   };

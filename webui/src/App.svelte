@@ -1367,13 +1367,14 @@
   // primary-set-only pink `recon` overlay (round-4 item 9) is gone.
 
   /** Single-pane model for the active view (magnitude pane when Bode). */
-  const model = $derived<PlotModel>(
-    buildPlotModel({
+  const model = $derived<PlotModel>({
+    ...buildPlotModel({
       view, sets: setArrays, visible, freqMode, weighting: freqWeighting, bands: freqBands, tfPlotType: plotType,
       coherence, coherenceAuto, blaSigma, freqRange: $sharedFreqRange, range, xScale, yScale,
       nyquistRange,
     }),
-  );
+    grid: $currentSlice.grid,
+  });
 
   /**
    * Bode's second (phase) pane — only assembled when Bode is active. It shares
@@ -1383,11 +1384,14 @@
    */
   const phaseModel = $derived<PlotModel>(
     bode
-      ? buildPlotModel({
-          view, sets: setArrays, visible, tfPlotType: 'phase',
-          coherence: false, freqRange: $sharedFreqRange,
-          range: { x: range.x, y: phaseRange.y }, xScale,
-        })
+      ? {
+          ...buildPlotModel({
+            view, sets: setArrays, visible, tfPlotType: 'phase',
+            coherence: false, freqRange: $sharedFreqRange,
+            range: { x: range.x, y: phaseRange.y }, xScale,
+          }),
+          grid: $currentSlice.grid,
+        }
       : model,
   );
 
@@ -1719,6 +1723,7 @@
     xRange: sonoWindow ? sonoWindow.x : null,
     yRange: sonoWindow ? sonoWindow.y : null,
     yLogAxis: sonoLogY,
+    grid: $currentSlice.grid,
   });
 
 </script>

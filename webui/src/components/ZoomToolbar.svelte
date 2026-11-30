@@ -69,6 +69,7 @@
   import { fmtTick } from '../lib/plot/scales';
   import { presetToXY, type LegendPreset } from '../lib/plot/legendPos';
   import Segmented from './Segmented.svelte';
+  import type { GridLevel } from '../lib/plot/ticks';
 
   let {
     viewState,
@@ -165,6 +166,11 @@
   // Sono-only display scales: frequency y-axis lin↔log, heat colour dB↔lin.
   const sonoFreqScale = $derived($current.sonoFreqScale);
   const sonoColour = $derived($current.sonoColour);
+  // Grid density (−1 coarse … 2 finest) for the − / word / + control.
+  const grid = $derived($current.grid);
+  const GRID_WORDS: Record<number, string> = { [-1]: 'coarse', 0: 'auto', 1: 'fine', 2: 'finest' };
+  // Units of the typed limits never change, so the tags name them.
+  const xUnit = $derived($active === 'time' || $active === 'sono' ? ' (s)' : ' (Hz)');
 
   // On Nyquist the primary axes are the Real/Imag `nyquistRange`; everywhere
   // else the toolbar's x/y drive the primary `range`. `targetRange` is the one
@@ -464,6 +470,20 @@
 
     <span class="zdiv" aria-hidden="true"></span>
 
+    <span class="gridctl" role="group" aria-label="Grid density">
+      <span class="gridctl-tag" aria-hidden="true">grid</span>
+      <button class="zbtn gbtn" type="button" title="Coarser grid" aria-label="Coarser grid"
+        data-testid="grid-coarser" disabled={grid <= -1}
+        onclick={() => viewState.setGrid((grid - 1) as GridLevel)}>−</button>
+      <button class="zbtn gword" type="button" title="Back to the automatic grid"
+        data-testid="grid-level" onclick={() => viewState.setGrid(0)}>{GRID_WORDS[grid]}</button>
+      <button class="zbtn gbtn" type="button" title="Finer grid" aria-label="Finer grid"
+        data-testid="grid-finer" disabled={grid >= 2}
+        onclick={() => viewState.setGrid((grid + 1) as GridLevel)}>+</button>
+    </span>
+
+    <span class="zdiv" aria-hidden="true"></span>
+
     <button class="zbtn chevron" class:active={open} class:pinned aria-expanded={open}
       aria-label="More plot controls" title="Axis limits & legend — hover to open, click to pin"
       data-testid="zoom-expand" onclick={() => (pinned = !pinned)}>
@@ -479,7 +499,7 @@
     <div class="ax-pop" data-testid="axis-popover">
       <div class="limits" role="group" aria-label="Manual axis limits">
         <div class="axgrp">
-          <span class="axgrp-lab">{nyquist ? 'real' : 'x'}</span>
+          <span class="axgrp-lab">{nyquist ? 'real' : `x${xUnit}`}</span>
           <div class="axfield">
             <label for="{uid}-xmin">min</label>
             <input id="{uid}-xmin" bind:value={xminS} oninput={onLimitInput} inputmode="decimal"
@@ -492,7 +512,7 @@
           </div>
         </div>
         <div class="axgrp">
-          <span class="axgrp-lab">{nyquist ? 'imag' : 'y'}</span>
+          <span class="axgrp-lab">{nyquist ? 'imag' : sono ? 'y (Hz)' : 'y'}</span>
           <div class="axfield">
             <label for="{uid}-ymin">min</label>
             <input id="{uid}-ymin" bind:value={yminS} oninput={onLimitInput} inputmode="decimal"
@@ -509,7 +529,7 @@
                the brush, Calc and Fit read. Bound to `range.x`, kept apart
                from the Real/Imag axes above. -->
           <div class="axgrp freq" data-testid="nyquist-freq-group">
-            <span class="axgrp-lab">freq</span>
+            <span class="axgrp-lab">freq (Hz)</span>
             <div class="axfield">
               <label for="{uid}-fmin">min</label>
               <input id="{uid}-fmin" bind:value={fminS} oninput={onFreqInput} inputmode="decimal" aria-label="Frequency min" />
@@ -640,6 +660,18 @@
     line-height: 1;
     padding-bottom: 2px;
   }
+  /* Grid − / + : a tag, two step buttons and the level word between them. */
+  .gridctl { display: inline-flex; align-items: center; gap: 2px; }
+  .gridctl-tag {
+    color: var(--muted, #66708a);
+    font: 600 11px var(--font-mono, ui-monospace, Menlo, monospace);
+    margin-right: 3px;
+  }
+  .zbtn.gbtn { min-width: 24px; padding: 0 5px; font-size: 14px; }
+  .zbtn.gword { min-width: 46px; font-weight: 500; }
+  .zbtn:disabled { opacity: 0.4; cursor: default; background: transparent; }
+  /* On a narrow strip the level word hides; the − / + buttons stay. */
+  @media (max-width: 480px) { .zbtn.gword { display: none; } }
   .chev-icon {
     transition: transform 0.15s ease;
   }
