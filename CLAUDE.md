@@ -8,7 +8,33 @@ consolidated in `dev/hardware-lessons-learnt.md` — read it before any
 sound-card or lab-PC work; TODO.md's hardware section lists what is
 still open.**
 
-As of 2026-11-30 (Mac; committed, NOT pushed; CHANGELOG `## Unreleased`):
+**v2.10.0 IS CUT, NOT YET UPLOADED (2026-11-30, Mac); master NOT
+pushed.** MINOR (Tore's call over a patch: `pydvma.analysis` gains
+public names — `DECAY_NEEDS_DB`, `DECAY_DROP_RANGE`,
+`DECAY_FLOOR_MARGIN_DB`, `DECAY_TAIL_FRACTION`, `CWT_DAMPING_END_SCALES`
+— and damping outputs, and the band CSV gains columns). Carries the
+damping noise floor, Best Match by card, publication figures, line
+styles and the axis-ticks round below. Cut commit `8ae0108` (release:
+v2.10.0); five sites bumped. First two-digit minor: nothing compares
+pydvma versions as text (checked). Built in a clean detached worktree at
+the cut (`npm ci`, `fetch-pyodide.sh`, `vendor:wheels`, `stage_webui`,
+`build --sdist --wheel`): `verify_release.py 2.10.0` passes both traps
+(`index-QTgk6TBW.js`, 27 `pydvma/*.py` byte-identical), `twine check`
+passes, sha256 wheel e7a5e5c9… / sdist dec2c73f…, copied to `dist/` with
+`dist/RELEASE_NOTES_2.10.0.md`. A CLEAN venv serves its own UI (engine
+wheel 200), greets `{v:1, pydvma:'2.10.0', journal:true, files:true}`
+(`files:false` cross-origin). Suites at the cut: pytest 1668/7, check
+0/0, vitest 1616/1, Playwright 158 passed incl. BRIDGE_E2E and @engine
+(run from the worktree with `PYTHONPATH` at it), mkdocs --strict clean.
+NB four `session-journal.spec` tests failed first because ANOTHER
+project's server (a surround_sound `tools/serve.js`) held port 8767;
+they pass with `JOURNAL_PORT=8779` — check `lsof -iTCP:87xx` before
+blaming a bridge spec. **Next: Tore's `twine upload` of the two files,
+then tag `v2.10.0` at `8ae0108`, the GitHub release from the notes file
+(Zenodo archives it), trap 3 on the downloaded wheel, and the lab PCs
+re-run their Setup bat as administrator.**
+
+As of 2026-11-30 (Mac; released as 2.10.0, above):
 **axis ticks and grid lines fit their space, plus a grid − / + control**
 (4C6 lab: a student's 1–24 kHz log PSD showed only 1000 and 10000).
 Design/plan `dev/plans/2026-11-30-axis-ticks-*`; built subagent-driven
