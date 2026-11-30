@@ -12,6 +12,10 @@
  * one decade label decades first, then add 5, 2, 3, 4, 6, 7, 8, 9 x 10^n
  * greedily where they fit, and grid every 2-9 x 10^n; a log window under one
  * decade uses the linear rule with positions measured on the log scale.
+ * The printed unit is decided from the domain alone, before any ticks:
+ * frequency in kHz once the top reaches 10 000 Hz, time in ms when the window
+ * is under 0.1 s (`MS_BELOW_S`), so every size and grid level of the same
+ * window (screen or saved figure) prints the same unit.
  * Unit-tested in `tests/plot/ticks.test.ts`.
  */
 
@@ -59,6 +63,13 @@ export interface AxisTicks {
 
 /** Em-based spacing constants: target label pitch, collision gap, minor floor. */
 export const TICK_EM = { targetX: 6, targetY: 3, gapX: 1, gapY: 0.5, minorMin: 0.4 } as const;
+
+/**
+ * A time axis whose window (top minus bottom) is shorter than this, in s,
+ * prints in ms. Decided from the window, not the ticks, so the screen and a
+ * saved figure of the same window agree whatever their size or grid level.
+ */
+export const MS_BELOW_S = 0.1;
 
 /** Multiplier on the target pitch for each grid level. */
 export const LEVEL_SPACING: Record<GridLevel, number> = { [-1]: 2, 0: 1, 1: 1, 2: 0.5 };
@@ -301,8 +312,9 @@ function chooseLog(spec: AxisSpec) {
  * at least one decade labels decades, 1-2-5 and, at finer levels, 1-9 times
  * 10^n (see `chooseLog`); a log window under one decade uses the linear rule
  * on log positions. A log spec with a non-positive bottom is treated as
- * linear. Frequency axes whose top reaches 10000 print in kHz on log axes
- * too.
+ * linear. Units are decided from the domain before the ticks: frequency axes
+ * whose top reaches 10000 print in kHz (log axes too), and time axes whose
+ * window is under `MS_BELOW_S` (0.1 s) print in ms.
  */
 export function axisTicks(input: AxisSpec): AxisTicks {
   const [lo, hi] = input.domain;
@@ -314,26 +326,18 @@ export function axisTicks(input: AxisSpec): AxisTicks {
     return { major: r.major, minor: r.minor, ...(r.unit ? { unit: 'kHz' as const } : {}) };
   }
 
-  if (spec.quantity === 'freq' && hi >= 10000) {
-    const r = chooseLinear(spec, lo / 1000, hi / 1000, true);
+  // Tick in the printed unit: kHz divides by 1000, ms multiplies by 1000.
+  const inUnit = (unit?: TickUnit): AxisTicks => {
+    const fwd = (v: number) => (unit === 'kHz' ? v / 1000 : unit === 'ms' ? v * 1000 : v);
+    const back = (v: number) => (unit === 'kHz' ? clean(v * 1000) : unit === 'ms' ? clean(v / 1000) : v);
+    const r = chooseLinear(spec, fwd(lo), fwd(hi), unit !== undefined || spec.quantity === 'time');
     return {
-      major: r.major.map((m) => ({ v: clean(m.v * 1000), text: m.text })),
-      minor: r.minor.map((v) => clean(v * 1000)),
-      unit: 'kHz',
+      major: r.major.map((m) => ({ v: back(m.v), text: m.text })),
+      minor: r.minor.map(back),
+      ...(unit ? { unit } : {}),
     };
-  }
-  if (spec.quantity === 'time') {
-    const r = chooseLinear(spec, lo, hi, true);
-    if (r.step < 0.01) {
-      const q = chooseLinear(spec, lo * 1000, hi * 1000, true);
-      return {
-        major: q.major.map((m) => ({ v: clean(m.v / 1000), text: m.text })),
-        minor: q.minor.map((v) => clean(v / 1000)),
-        unit: 'ms',
-      };
-    }
-    return { major: r.major, minor: r.minor };
-  }
-  const r = chooseLinear(spec, lo, hi, false);
-  return { major: r.major, minor: r.minor };
+  };
+  if (spec.quantity === 'freq' && hi >= 10000) return inUnit('kHz');
+  if (spec.quantity === 'time' && hi - lo < MS_BELOW_S * (1 - 1e-9)) return inUnit('ms');
+  return inUnit();
 }
