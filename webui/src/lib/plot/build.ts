@@ -6,7 +6,7 @@
  * `tests/plot/perf.test.ts`.
  */
 import { scaleLinear, scaleLog, logDomain } from './scales';
-import { axisTicks, axisLabel, monoMeasure, type AxisQuantity, type GridLevel } from './ticks';
+import { axisTicks, axisLabel, monoMeasure, type AxisQuantity, type AxisSpec, type GridLevel } from './ticks';
 import { logFreqFloor, minPositiveX } from './logFloor';
 import { minMaxDecimate } from './decimate';
 
@@ -240,7 +240,9 @@ function upperBound(x: ArrayLike<number>, v: number): number {
  * units as `width`/`height` (labels, text, minor grid lines and the
  * kHz/ms-resolved axis labels), so a wider plot gets more labels. `opts`
  * gives the tick font size and width measurer in those units (default: the
- * on-screen mono tick font). Domains are computed as they always were.
+ * on-screen mono tick font). Domains are computed as they always were. On a
+ * `squareAspect` model both axes share one step, the coarser of the two
+ * choices (`AxisSpec.step`), so the grid cells are square.
  *
  * Decimation strategy per line:
  * - Nyquist (`squareAspect`): x is parametric, so min-max decimation
@@ -346,10 +348,20 @@ export function buildPlot(
     return { d, color: line.color, opacity: line.opacity, width: line.width, dashed: line.dashed };
   });
 
-  const xt = axisTicks({ domain: xDomain, log: logX, length: width, orient: 'x', fontSize, measure,
-    level, quantity: model.xQuantity });
-  const yt = axisTicks({ domain: yDomain, log: logY, length: height, orient: 'y', fontSize, measure,
-    level, quantity: model.yQuantity });
+  const xSpec: AxisSpec = { domain: xDomain, log: logX, length: width, orient: 'x', fontSize, measure,
+    level, quantity: model.xQuantity };
+  const ySpec: AxisSpec = { domain: yDomain, log: logY, length: height, orient: 'y', fontSize, measure,
+    level, quantity: model.yQuantity };
+  let xt = axisTicks(xSpec);
+  let yt = axisTicks(ySpec);
+  // A square (Nyquist) plot draws square grid cells: both axes take ONE step,
+  // the coarser of the two picks (x aims at wider label gaps than y, so they
+  // would otherwise differ), and the other axis is ticked again at it.
+  if (model.squareAspect && xt.step !== undefined && yt.step !== undefined
+    && Math.abs(xt.step - yt.step) > 1e-9 * Math.max(xt.step, yt.step)) {
+    if (xt.step > yt.step) yt = axisTicks({ ...ySpec, step: xt.step });
+    else xt = axisTicks({ ...xSpec, step: yt.step });
+  }
   const y2t = model.y2Range
     ? axisTicks({ domain: model.y2Range, log: false, length: height, orient: 'y', fontSize, measure, level })
     : null;

@@ -77,6 +77,23 @@ describe('axisTicks linear', () => {
       expect(axisTicks(spec({ domain: [0, 0.08], length, level, orient: 'y', quantity: 'time' })).unit).toBe('ms');
     }
   });
+  test('a given step is used instead of choosing one, and the chosen step is returned', () => {
+    const auto = axisTicks(spec({ domain: [0, 1], length: 400 }));
+    expect(auto.step).toBe(0.2);
+    const t = axisTicks(spec({ domain: [0, 1], length: 400, step: 0.25 }));
+    expect(t.step).toBe(0.25);
+    expect(t.major.map((m) => m.v)).toEqual([0, 0.25, 0.5, 0.75, 1]);
+    // In data units, whatever the printed unit.
+    const k = axisTicks(spec({ domain: [0, 24000], length: 1000, quantity: 'freq', step: 5000 }));
+    expect(k.unit).toBe('kHz');
+    expect(k.major.map((m) => m.text)).toEqual(['0','5','10','15','20']);
+    expect(k.step).toBe(5000);
+    const ms = axisTicks(spec({ domain: [0, 0.05], length: 1000, quantity: 'time', step: 0.01 }));
+    expect(ms.major.map((m) => m.text)).toEqual(['0','10','20','30','40','50']);
+    expect(ms.step).toBeCloseTo(0.01, 12);
+    // Ignored by a log axis of a decade or more, which has no single step.
+    expect(axisTicks(spec({ domain: [1000, 24000], log: true, step: 7 })).step).toBeUndefined();
+  });
   test('levels: coarser fewer labels, finer adds lines, finest more labels', () => {
     const at = (level: GridLevel) => axisTicks(spec({ domain: [0, 24000], length: 1000, quantity: 'freq', level }));
     expect(at(-1).major.map((m) => m.text)).toEqual(['0','5','10','15','20']);

@@ -330,3 +330,34 @@ test('y2 ticks carry text', () => {
   expect(b.y2Ticks.length).toBeGreaterThan(1);
   expect(b.y2Ticks.every((t) => t.text.length > 0)).toBe(true);
 });
+
+/** Distinct px gaps between adjacent grid lines (labelled and not) of one axis. */
+const gridGaps = (ticks: Array<{ px: number }>, minor: number[]): number[] => {
+  const all = [...ticks.map((t) => t.px), ...minor].sort((a, b) => a - b);
+  return all.slice(1).map((p, i) => Math.abs(p - all[i]));
+};
+
+test('Nyquist (squareAspect) ticks both axes at one step, minors too', () => {
+  const ranges: Array<[[number, number], [number, number]]> = [
+    [[0, 0.004], [-0.002, 0.003]],
+    [[-1.3, 2.1], [-0.4, 0.9]],
+    [[-5e-5, 1e-5], [-3e-5, 4e-5]],
+    [[0, 70], [-40, 30]],
+  ];
+  for (const [xRange, yRange] of ranges) for (const side of [150, 220, 300, 420, 640, 900]) {
+    for (const grid of [-1, 0, 1, 2] as const) {
+      const b = buildPlot({
+        lines: [], xLabel: 'Real', yLabel: 'Imag', squareAspect: true, xRange, yRange, grid,
+      }, side, side);
+      const id = `${JSON.stringify(xRange)} ${JSON.stringify(yRange)} ${side} ${grid}`;
+      const step = (t: Array<{ v: number }>) => t.length > 1 ? t[1].v - t[0].v : NaN;
+      if (b.xTicks.length > 1 && b.yTicks.length > 1) {
+        expect(step(b.xTicks), id).toBeCloseTo(step(b.yTicks), 12);
+      }
+      const gx = gridGaps(b.xTicks, b.xMinor), gy = gridGaps(b.yTicks, b.yMinor);
+      if (b.xMinor.length && b.yMinor.length) {
+        expect(Math.min(...gx), id).toBeCloseTo(Math.min(...gy), 6);
+      }
+    }
+  }
+});

@@ -49,6 +49,14 @@ export interface AxisSpec {
   level: GridLevel;
   /** What the axis holds, if it matters. */
   quantity?: AxisQuantity;
+  /**
+   * Major step to use instead of choosing one, in data units (Hz, s; never
+   * kHz or ms). Only the linear rule reads it (a linear axis, or a log window
+   * under one decade); a log axis of a decade or more ignores it. The minor
+   * lines follow from it as usual, and labels that would collide are thinned.
+   * `buildPlot` uses it to give both axes of a square (Nyquist) plot one step.
+   */
+  step?: number;
 }
 
 /** The engine's answer for one axis. */
@@ -59,6 +67,11 @@ export interface AxisTicks {
   minor: number[];
   /** Unit the major labels are printed in, when prefixed. */
   unit?: TickUnit;
+  /**
+   * Major step the linear rule chose (or was given), in data units; absent
+   * for a log axis of a decade or more and for a bare or degenerate axis.
+   */
+  step?: number;
 }
 
 /** Em-based spacing constants: target label pitch, collision gap, minor floor. */
@@ -153,8 +166,11 @@ function tickText(v: number, step: number, plainExp: boolean): string {
   return fixedText(v, -Math.floor(Math.log10(step) + 1e-9));
 }
 
-/** Linear tick choice entirely in display units (no unit logic). */
-function chooseLinear(spec: AxisSpec, lo: number, hi: number, allowUnit: boolean) {
+/**
+ * Linear tick choice entirely in display units (no unit logic). `forced`, in
+ * those display units, replaces the step ladder with that one step.
+ */
+function chooseLinear(spec: AxisSpec, lo: number, hi: number, allowUnit: boolean, forced?: number) {
   const { length, orient, fontSize, measure, level } = spec;
   const em = fontSize;
   const span = hi - lo;
@@ -163,7 +179,7 @@ function chooseLinear(spec: AxisSpec, lo: number, hi: number, allowUnit: boolean
   const target = (orient === 'x' ? TICK_EM.targetX : TICK_EM.targetY) * em * LEVEL_SPACING[level];
   const fitDist = (a: string, b: string) =>
     orient === 'x' ? (measure(a) + measure(b)) / 2 + TICK_EM.gapX * em : em + TICK_EM.gapY * em;
-  const steps = ladder(span, phase);
+  const steps = forced !== undefined && forced > 0 && Number.isFinite(forced) ? [forced] : ladder(span, phase);
   const label = (vals: number[], step: number) => vals.map((v) => ({ v, text: tickText(v, step, plainExp) }));
   const px = (step: number) => (step / span) * length;
   // On a log axis the window is under one decade (see axisTicks): equal steps
@@ -314,7 +330,8 @@ function chooseLog(spec: AxisSpec) {
  * on log positions. A log spec with a non-positive bottom is treated as
  * linear. Units are decided from the domain before the ticks: frequency axes
  * whose top reaches 10000 print in kHz (log axes too), and time axes whose
- * window is under `MS_BELOW_S` (0.1 s) print in ms.
+ * window is under `MS_BELOW_S` (0.1 s) print in ms. `spec.step` (data units)
+ * replaces the linear rule's choice of step; the step used is returned.
  */
 export function axisTicks(input: AxisSpec): AxisTicks {
   const [lo, hi] = input.domain;
@@ -330,11 +347,13 @@ export function axisTicks(input: AxisSpec): AxisTicks {
   const inUnit = (unit?: TickUnit): AxisTicks => {
     const fwd = (v: number) => (unit === 'kHz' ? v / 1000 : unit === 'ms' ? v * 1000 : v);
     const back = (v: number) => (unit === 'kHz' ? clean(v * 1000) : unit === 'ms' ? clean(v / 1000) : v);
-    const r = chooseLinear(spec, fwd(lo), fwd(hi), unit !== undefined || spec.quantity === 'time');
+    const r = chooseLinear(spec, fwd(lo), fwd(hi), unit !== undefined || spec.quantity === 'time',
+      spec.step === undefined ? undefined : fwd(spec.step));
     return {
       major: r.major.map((m) => ({ v: back(m.v), text: m.text })),
       minor: r.minor.map(back),
       ...(unit ? { unit } : {}),
+      ...(r.step !== undefined ? { step: back(r.step) } : {}),
     };
   };
   if (spec.quantity === 'freq' && hi >= 10000) return inUnit('kHz');
