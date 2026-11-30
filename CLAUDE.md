@@ -8,6 +8,40 @@ consolidated in `dev/hardware-lessons-learnt.md` — read it before any
 sound-card or lab-PC work; TODO.md's hardware section lists what is
 still open.**
 
+As of 2026-11-30 (Mac; committed, NOT pushed; CHANGELOG `## Unreleased`):
+**axis ticks and grid lines fit their space, plus a grid − / + control**
+(4C6 lab: a student's 1–24 kHz log PSD showed only 1000 and 10000).
+Design/plan `dev/plans/2026-11-30-axis-ticks-*`; built subagent-driven
+(8 tasks, each reviewed, plus a whole-change review and one fix wave).
+One pure engine, `webui/src/lib/plot/ticks.ts` (`axisTicks`), sized in em
+of the tick font (x 6 em, y 3 em, `TICK_EM`), so the screen (mono 10.5 px,
+`monoMeasure`) and Save Figure (9 pt, `measureText`) decide alike at their
+own sizes: log ≥ 1 decade labels 1-2-5 × 10ⁿ where they fit with lighter
+lines at 2–9 × 10ⁿ (thinned decades keep a line); a log window under one
+decade uses linear 1-2-5 steps; phase ladder (±180 → 90°/45°); greedy
+thinning, never overlapping; kHz when a 'freq' axis's top ≥ 10 000 Hz and
+ms when a 'time' window spans < 0.1 s, both decided from the domain
+(`PlotModel.xQuantity/yQuantity`); Nyquist shares one step on both axes.
+`buildPlot` returns tick `text`, `xMinor/yMinor` and resolved labels;
+PlotSurface draws two weights (`CHROME.gridMajor`/`--grid-major` new, the
+old faint colour is now the minor line); the Bode phase pane reserves the
+coherence margin (`reserveRightAxis`) so both panes line up (pre-existing
+38 px misalignment). Save Figure settles margins ↔ ticks (≤ 6 passes) and
+draws the ticks its margins were measured from; a y end number touching a
+corner x number is dropped (fixes the < 60 mm collision TODO). Toolbar
+strip `grid − <level> +` per view (`ViewSlice.grid` −1..2, `setGrid`, not
+in history, session only), carried to figures via `PlotModel.grid`; typed
+limits say `x (s)`/`x (Hz)`. Damping charts use the engine, no control.
+Live scope, navigator, OscCanvas untouched. **Two residuals offered to
+Tore, not fixed:** a small or coarse Nyquist square can leave one axis
+with a single number (shared coarser step); the < 0.1 s ms rule turns a
+short window far from zero into 25000… ms labels. Follow-ups in TODO.md
+"Axis tick follow-ups". Suites: check 0/0 (210 files), vitest 1615/1,
+Playwright 126 passed/32 skipped, mkdocs --strict clean. NB Playwright
+reuses any server already on 4173 (`reuseExistingServer`), so a stale
+preview there would test an old build; use the `webui-dev` launch entry
+(port 5174) for manual checks.
+
 As of 2026-11-27 (Mac; committed, NOT pushed; CHANGELOG `## Unreleased`):
 **line colour and thickness per line, and no more same-coloured sets**
 (4C6 lab: two sets' lines came out one colour). Design/plan
