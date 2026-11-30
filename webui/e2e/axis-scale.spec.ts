@@ -7,8 +7,8 @@ import { expect, test } from '@playwright/test';
  * frequency spectrum exists), then exercises the toolbar's x (lin↔log)
  * and y (dB↔lin) segmented toggles:
  *
- *  - x → log makes the x-axis tick labels DECADES (powers of ten) where
- *    a linear axis showed 1-2-5 "nice" values.
+ *  - x → log labels 1, 2, 5 x 10^n (not only powers of ten) and adds
+ *    unlabelled minor grid lines, where a linear axis showed 1-2-5 steps.
  *  - y → lin changes the y-axis LABEL from "Magnitude (dB)" to
  *    "Magnitude" (a model change, not just an axis re-scale).
  *
@@ -50,16 +50,20 @@ test.describe('@engine', () => {
     const linTicks = await xTickLabels(page);
     expect(linTicks.length).toBeGreaterThan(2);
 
-    // Toggle x → log. Ticks become decades (each numeric label is a power of ten).
+    // Toggle x → log. The labels are no longer all powers of ten: 1, 2, 5 x 10^n
+    // where they fit, with unlabelled grid lines between. The fixture's top is
+    // 5000 Hz (< 10 kHz), so the axis keeps plain Hz.
     await page.getByTestId('xscale-toggle').getByRole('button', { name: 'log' }).click();
     await expect.poll(async () => {
       const ticks = (await xTickLabels(page)).map(Number).filter((n) => Number.isFinite(n) && n > 0);
       if (ticks.length < 2) return false;
-      return ticks.every((v) => {
-        const e = Math.log10(v);
-        return Math.abs(e - Math.round(e)) < 1e-6;   // integer power of ten
+      return ticks.some((v) => {
+        const lead = Math.round(v / Math.pow(10, Math.floor(Math.log10(v))));
+        return lead === 2 || lead === 5;
       });
     }, { timeout: 10_000 }).toBe(true);
+    expect(await page.locator('[data-testid="plot-svg"] line.grid.minor').count()).toBeGreaterThan(0);
+    await expect(page.locator('[data-testid="plot-svg"] text.axlab').first()).toHaveText('Frequency (Hz)');
 
     // Toggle y → lin. The magnitude label drops the "(dB)".
     await page.getByTestId('yscale-toggle').getByRole('button', { name: 'lin' }).click();

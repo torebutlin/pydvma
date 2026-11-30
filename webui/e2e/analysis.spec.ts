@@ -386,14 +386,19 @@ test.describe('@engine', () => {
     await page.getByTestId('sono-yscale-toggle').getByRole('button', { name: 'log' }).click();
     await expect.poll(async () => pngPixelDiffFrac(page, linY, await heat.screenshot()))
       .toBeGreaterThan(0.05);
-    // Still a visible heat (didn't blank), and the y ticks are now decades.
+    // Still a visible heat (didn't blank), and the y ticks are now log-spaced.
     expect(await sonoVisibleColourFrac(page)).toBeGreaterThan(0.3);
     const logYTicks = await sonoYTickValues(page);
     expect(logYTicks.length).toBeGreaterThanOrEqual(2);
-    // Consecutive decade ticks sit in a ~10 ratio (the log-spacing proof), and
+    // Log labels are 1, 2, 5 x 10^n (the log-spacing proof), and
     // the tick set differs from the linear one.
     for (let i = 1; i < logYTicks.length; i++) {
-      expect(logYTicks[i] / logYTicks[i - 1]).toBeCloseTo(10, 0);
+      expect(logYTicks[i]).toBeGreaterThan(logYTicks[i - 1]);
+    }
+    // Every label is 1, 2 or 5 x 10^n (log-spacing: not the linear axis's steps).
+    for (const v of logYTicks) {
+      const lead = Math.round(v / Math.pow(10, Math.floor(Math.log10(v))));
+      expect([1, 2, 5]).toContain(lead);
     }
     expect(logYTicks).not.toEqual(linYTicks);
 
@@ -741,7 +746,12 @@ test.describe('@engine', () => {
     const logYTicks = await sonoYTickValues(page);
     expect(logYTicks.length).toBeGreaterThanOrEqual(2);
     for (let i = 1; i < logYTicks.length; i++) {
-      expect(logYTicks[i] / logYTicks[i - 1]).toBeCloseTo(10, 0);
+      expect(logYTicks[i]).toBeGreaterThan(logYTicks[i - 1]);
+    }
+    // Every label is 1, 2 or 5 x 10^n (log-spacing: not the linear axis's steps).
+    for (const v of logYTicks) {
+      const lead = Math.round(v / Math.pow(10, Math.floor(Math.log10(v))));
+      expect([1, 2, 5]).toContain(lead);
     }
   });
 
