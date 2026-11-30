@@ -254,6 +254,11 @@ legend sits where it does on screen, inside the axes (a legend dragged
 over the margins is drawn just inside the axes in the saved figure); a
 legend too big for the plot goes below it.
 
+The tick labels and grid lines are laid out for the printed width, not
+copied from the screen, at the grid level the view is set to (see
+[Grid and tick labels](working-with-plots.md#grid-and-tick-labels)). A
+narrow figure therefore gets fewer labels, and they do not collide.
+
 The type is STIX Two Text, a Times-style face, and it is the same in the
 PNG and the PDF on every machine. A character the face lacks (in a set
 name, say) prints as a box in the PDF, and a message names it; the PNG

@@ -7,6 +7,29 @@ follows [semantic versioning](https://semver.org/).
 
 ### Changed
 
+- **Axis ticks and grid are chosen from the room the axis has.** A 4C6
+  student reading a PSD on a log frequency axis from 1 to about 24 kHz
+  asked for lines at 2000, 4000, 6000; the plot labelled only powers of
+  ten, and the saved figure labelled 1000 and 10000 with one grid line.
+  - **Log axes** of a decade or more label 1, 2 and 5 times each power of
+    ten where they fit, with fainter unlabelled grid lines between. A log
+    window under one decade uses 1-2-5 steps. Linear axes use 1-2-5 steps
+    whose count follows the axis length; phase uses degree steps.
+    Labels never overlap.
+  - **Units:** a frequency axis reaching 10 000 Hz or more shows kHz
+    ("Frequency (kHz)"), and a time axis needing three or more decimals of
+    seconds shows ms ("Time (ms)"). The toolbar's typed limits are
+    labelled `x (s)`, `x (Hz)`, `y (Hz)` and `freq (Hz)`, and stay in Hz
+    and s.
+  - **Save Figure** lays its ticks out at its printed width instead of
+    reusing the screen's, so narrow figures no longer have colliding
+    numbers. A y-axis end number that would touch the first or last x
+    number in a corner is dropped (its grid line stays).
+  - On screen, labelled grid lines are slightly stronger than before; the
+    in-between lines keep the old faint colour.
+  - The damping charts get the better ticks. The Live scope and the
+    frequency navigator strip are unchanged.
+
 - **Damping fits stop where the decay meets the noise, so their numbers
   change.** The logic is the 4C6 reverb app's (vibration_apps
   `decay.js`), after the 4C6 notes 4.13.
@@ -69,6 +92,12 @@ follows [semantic versioning](https://semver.org/).
   as on screen.
 
 ### Added
+
+- **A grid control per view:** **grid − / +** in the plot toolbar steps
+  coarse, auto (default), fine, finest; click the level word to return
+  to auto. It acts on both axes, survives zoom, pan, auto-fit and
+  lin/log, lasts for the session (not saved in the file), and Save Figure
+  draws the same level. On the Sonogram only the labels change.
 
 - **Double-click a line to show or hide it outright.** In the legend, and
   on a channel's row in the tray, a single click still cycles on, faded,

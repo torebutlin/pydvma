@@ -100,6 +100,8 @@ The toolbar sits above the plot, so it never covers your data.
   24 kHz at 48 kHz. If the data's lowest frequency is higher, it starts
   there instead. To see further down, type a lower **x min** (or **y
   min** on the Sonogram), or pan down.
+- **grid − / +** sets how many tick labels and grid lines the view
+  shows; see [Grid and tick labels](#grid-and-tick-labels).
 - The **frequency navigator** button (the strip icon) shows or hides the
   [navigator](#frequency-navigator).
 - The chevron at the right end of the toolbar opens a panel when you
@@ -116,6 +118,42 @@ in a view (a capture, a loaded file, a first calculation) refits y.
 Changing the quantity, the plot type, dB or linear, or the calibration
 resets y to automatic, because the units change. A window you zoomed to
 on purpose is kept when you recompute an existing result.
+
+## Grid and tick labels
+
+The plot chooses its tick labels from the room the axis has, so a wide
+plot gets more labels than a narrow one, and labels never overlap.
+
+- **Log axes** (a decade or more) label 1, 2 and 5 times each power of
+  ten where they fit, such as 1, 2, 5, 10, 20, 50. Fainter, unlabelled
+  grid lines mark the other steps in between. A log window narrower than
+  one decade uses ordinary 1-2-5 steps.
+- **Linear axes** use 1-2-5 steps, and a taller or wider plot gets more
+  of them. Phase uses degree steps, such as 90° or 45° over ±180°.
+- A frequency axis whose top is 10 000 Hz or more shows kHz numbers and
+  the label **Frequency (kHz)**. A time axis that would need three or
+  more decimals of seconds shows ms and **Time (ms)**. The typed limits
+  in the toolbar panel stay in Hz and s, and say so.
+
+The **grid − / +** control in the toolbar changes this for the current
+view, in four steps: **coarse**, **auto** (the default), **fine** and
+**finest**. The word between the buttons shows the level; click it to
+return to **auto**. − and + grey out at the ends.
+
+- **coarse** shows fewer labels. On a log axis it labels decades only,
+  with no lines between them.
+- **fine** keeps the labels and adds unlabelled lines between them. On a
+  log axis it labels every 1 to 9 that fits.
+- **finest** adds more labels and lines. On a log axis it also draws
+  lines at 1.5 to 4.5 times each power of ten.
+
+The level acts on both axes and survives zooming, panning, auto-fit and
+switching between lin and log. It lasts for the session and is not saved
+in the file. **Save Figure** draws the same level, laid out for the
+printed width. On the Sonogram only the labels change, so no grid lines
+cross the heat map. The damping charts use the same tick layout but have
+no control. The Live scope and the frequency navigator strip are
+unchanged.
 
 ## Frequency navigator
 

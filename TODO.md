@@ -649,7 +649,7 @@ was added 2026-09-29.
 ### Publication figure follow-ups (2026-11-24)
 
 - Firefox: the PNG's embedded-font draw is unverified (Firefox is not installed on the Mac); Chromium and Safari 27.2 are verified.
-- x tick numbers collide below ~60 mm (40 mm: 200|400 etc.) because print keeps the screen's ticks; none at the 90/140/160/190 presets.
+- ~~x tick numbers collide below ~60 mm~~ Fixed by the axis-ticks round: print lays its ticks out at its own width.
 - A large legend below the axes grows the figure a lot at narrow widths (30 rows at 90 mm is about 255 x 484 pt): columns fit the frame width, per the design.
 - Dense time-data PNGs are about 1 MB (transparent 1.13 MB) at 600 dpi.
 - Characters the font lacks are measured at 0.5 em, so CJK set names can overrun the card or canvas in the PNG.
