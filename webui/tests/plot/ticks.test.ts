@@ -158,6 +158,25 @@ describe('axisTicks log', () => {
     expect(t.minor.length).toBeGreaterThan(0);
     expect(t.minor.every((v) => [2, 5].includes(Math.round(v / 10 ** Math.floor(Math.log10(v)))))).toBe(true);
   });
+  test('a vanishingly narrow window returns promptly, log or linear', () => {
+    const cases: AxisSpec[] = [
+      f({ domain: [1000, 1000 * (1 + 7e-13)] }),
+      spec({ log: false, domain: [1000, 1000 + 2.3e-13], quantity: 'freq' }),
+    ];
+    for (const c of cases) {
+      const t0 = performance.now();
+      const t = axisTicks(c);
+      expect(performance.now() - t0).toBeLessThan(1000);
+      expect(t.major.length).toBeGreaterThanOrEqual(1);
+      expect(overlaps(t, c)).toBe(false);
+    }
+  });
+  test('a sub-decade window is cheap to tick', () => {
+    const c = f({ domain: [1000, 9999], length: 1500 });
+    const t0 = performance.now();
+    for (let i = 0; i < 200; i++) axisTicks(c);
+    expect(performance.now() - t0).toBeLessThan(200);
+  });
   test('labels never overlap over random log axes', () => {
     let seed = 987654321;
     const rnd = () => ((seed = (seed * 1664525 + 1013904223) % 4294967296) / 4294967296);

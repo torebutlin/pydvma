@@ -111,7 +111,13 @@ function divisorFor(step: number, phase: boolean): number {
   return m === 2 ? 4 : 5;
 }
 
+/**
+ * Multiples of `step` in [lo, hi]. Returns none when the count would be absurd
+ * (over 10 000) or `step` is too small for the doubles at `lo`/`hi` to
+ * advance by it (k++ would stall), so a degenerate window can never spin.
+ */
 function tickValues(lo: number, hi: number, step: number): number[] {
+  if (!((hi - lo) / step <= 1e4) || Math.max(Math.abs(lo), Math.abs(hi)) / step >= 2 ** 52) return [];
   const k0 = Math.ceil(lo / step - 1e-9), k1 = Math.floor(hi / step + 1e-9);
   const out: number[] = [];
   for (let k = k0; k <= k1; k++) out.push(Math.abs(k * step) < step * 1e-9 ? 0 : +(k * step).toPrecision(12));
@@ -150,6 +156,8 @@ function chooseLinear(spec: AxisSpec, lo: number, hi: number, allowUnit: boolean
   for (let i = 0; i < steps.length; i++) {
     const step = steps[i];
     if (!spec.log && px(step) < target) continue;
+    // The log gap of a fixed step is widest at the bottom: a cheap upper bound.
+    if (spec.log && pos(lo + step) - pos(lo) < target) continue;
     const vals = tickValues(lo, hi, step);
     if (vals.length < 2) continue;
     const gaps = gapsOf(vals, step);
@@ -172,7 +180,7 @@ function chooseLinear(spec: AxisSpec, lo: number, hi: number, allowUnit: boolean
         if (!last || (spec.log ? pos(t.v) - pos(last.v) : (t.v - last.v) / span * length) >= fitDist(last.text, t.text)) kept.push(t);
         else thinned = true;
       }
-      major = kept.length ? kept : m.slice(0, 1);
+      major = kept.length ? kept : m.length ? m.slice(0, 1) : [{ v: lo, text: tickText(lo, steps[i], plainExp) }];
       break;
     }
   }
