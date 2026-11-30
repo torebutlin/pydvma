@@ -131,10 +131,11 @@ plot gets more labels than a narrow one, and labels never overlap.
 - **Linear axes** use 1-2-5 steps, and a taller or wider plot gets more
   of them. Phase uses degree steps, such as 90° or 45° over ±180°.
 - A frequency axis whose top is 10 000 Hz or more shows kHz numbers and
-  the label **Frequency (kHz)**. A time axis showing less than 0.1 s shows
-  ms and **Time (ms)**. Both depend only on the range shown, so a saved
-  figure uses the same unit as the screen. The typed limits in the
-  toolbar panel stay in Hz and s, and say so.
+  the label **Frequency (kHz)**. A time axis whose whole range lies within
+  0.1 s of zero shows ms and **Time (ms)**; a short range later in a
+  recording, such as 25 to 25.08 s, stays in seconds. Both depend only on
+  the range shown, so a saved figure uses the same unit as the screen.
+  The typed limits in the toolbar panel stay in Hz and s, and say so.
 
 The **grid − / +** control in the toolbar changes this for the current
 view, in four steps: **coarse**, **auto** (the default), **fine** and

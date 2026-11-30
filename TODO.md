@@ -672,7 +672,7 @@ was added 2026-09-29.
 ### Axis tick follow-ups (2026-11-30)
 
 - "−" can equal auto on very short axes: the linear fallback (no step fits) ignores the level's spacing.
-- "+" adds no minor lines once the fallback has thinned the labels.
+- "+" adds no minor lines once the fallback has thinned the labels (a Nyquist axis, ticked at a shared step, keeps them).
 - The exponent form (`2.0e-7`) applies to frequency below 10 kHz and to phase axes when the span is under 1e-6, not only to plain axes.
 - A degenerate domain (lo = hi) labels its one tick with 0 decimals.
 - Offset tiny spans can print identical exponent labels (the old `fmtTick` rule, kept).

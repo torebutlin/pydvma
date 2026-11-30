@@ -80,8 +80,9 @@ and a reversible finer / coarser grid control.
   label would reach five digits** (10 000 Hz or more). Tore preferred this
   to `1k, 2k` or `1×10³`. The threshold keeps the 3C6 lab's 0–3 kHz plots
   in Hz (250, 500 …), where students read natural frequencies.
-- **Time switches to ms for a window under 0.1 s** (first written as "when
-  seconds would need three or more decimals"; see Units for the change).
+- **Time switches to ms when the whole window lies within 0.1 s of zero**
+  (first written as "when seconds would need three or more decimals"; see
+  Units for the change).
 - **Session only**, like lin/log and the legend position; not written to
   the `.dvma`.
 - **The control** on every main plot: time, frequency, every TF type
@@ -114,6 +115,9 @@ finest   as finer, plus unlabelled lines at 1.5, 2.5, 3.5, 4.5 × 10ⁿ where th
 - Labels at a level are thinned greedily by priority 1 > 5 > 2 > 3 > 4 > 6
   > 7 > 8 > 9, keeping each only if it clears the labels already kept. At
   coarser, decades that collide drop to every 2nd (then 3rd) decade.
+- A decade whose label is thinned away keeps an unlabelled grid line, at
+  every level including coarser (final review), so "no lines between" in
+  the sketch means no lines between the decades themselves.
 - Unlabelled lines are drawn only where neighbouring lines stay at least a
   minimum spacing apart (else only 2 and 5, else none), so a short sonogram
   axis over five decades does not turn grey.
@@ -140,6 +144,11 @@ finest   as finer, plus unlabelled lines at 1.5, 2.5, 3.5, 4.5 × 10ⁿ where th
   a taller pane); sub-steps divide evenly (90 → 45, 30 → 10).
 - The right-hand coherence axis uses the same engine (labels only, no grid
   lines, as today) at the view's level.
+- **Nyquist** (a square plot) ticks both axes at one shared step so its grid
+  cells are square (final review): the coarser of the two axes' own picks
+  when each axis then keeps at least two numbers, else the finer, at which
+  the wider-pitched axis thins its labels and keeps the dropped ticks as
+  grid lines.
 - Number text takes its decimals from the step (0.5 steps → 0, 0.5, 1),
   trailing zeros stripped as today; plain axes keep today's exponent form
   for very small spans.
@@ -152,13 +161,15 @@ finest   as finer, plus unlabelled lines at 1.5, 2.5, 3.5, 4.5 × 10ⁿ where th
   reads 0, 2 … 10 kHz), per build, so zooming from 24 kHz to 0–3 kHz
   returns to Hz. Labels are measured in the unit they will be printed in
   (Claude's call: a tick-first rule would be circular).
-- `'time'`: when the axis's window (top minus bottom) is under 0.1 s,
-  numbers are × 1000 and "(s)" becomes "(ms)", decided from the domain
-  BEFORE the ticks, like kHz. Changed at the final review from the first
-  rule (choose in s, switch to ms when the step came out under 0.01 s),
-  because that made the unit depend on the plot's size and grid level, so
-  the screen and a saved figure of the same window could disagree; the
-  unit is now a property of the window.
+- `'time'`: when the whole window lies within 0.1 s of zero
+  (max(|bottom|, |top|) < 0.1 s), numbers are × 1000 and "(s)" becomes
+  "(ms)", decided from the domain BEFORE the ticks, like kHz. Changed at
+  the final review from the first rule (choose in s, switch to ms when the
+  step came out under 0.01 s), because that made the unit depend on the
+  plot's size and grid level, so the screen and a saved figure of the same
+  window could disagree; the unit is now a property of the window. A span
+  rule (window shorter than 0.1 s) was tried next and dropped: a short
+  window far from zero (25 to 25.08 s) read 25000 … 25080 ms.
 - `BuiltPlot` returns the resolved axis labels; PlotSurface and print draw
   those, not `model.xLabel` / `model.yLabel` directly.
 
@@ -220,7 +231,7 @@ gain quantities. No control.
   over random domains, widths and levels with a fixed-width measurer finds
   no overlapping labels; linear label count grows with length; −160 to
   −30 dB on a 300 px axis gets at least 5 labels; ±180° phase lands on
-  multiples of 45 or 90; kHz at 10 000 Hz and back; ms below a 0.1 s window;
+  multiples of 45 or 90; kHz at 10 000 Hz and back; ms for a window within 0.1 s of zero;
   number text (0.02, 0.05); finer never has fewer lines than auto.
 - vitest, print: x numbers never overlap at 40, 60, 90, 160 mm; the drawn
   ticks are the measured ones; "Frequency (kHz)" in the figure.

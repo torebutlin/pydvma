@@ -17,8 +17,9 @@ follows [semantic versioning](https://semver.org/).
     whose count follows the axis length; phase uses degree steps.
     Labels never overlap.
   - **Units:** a frequency axis reaching 10 000 Hz or more shows kHz
-    ("Frequency (kHz)"), and a time axis showing less than 0.1 s shows ms
-    ("Time (ms)"), so a saved figure uses the same unit as the screen. The
+    ("Frequency (kHz)"), and a time axis whose whole range lies within
+    0.1 s of zero shows ms ("Time (ms)"); both depend only on the range
+    shown, so a saved figure uses the same unit as the screen. The
     toolbar's typed limits are labelled `x (s)`, `x (Hz)`, `y (Hz)` and
     `freq (Hz)`, and stay in Hz and s.
   - **Save Figure** lays its ticks out at its printed width instead of
