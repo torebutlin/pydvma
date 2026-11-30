@@ -58,23 +58,36 @@ describe('axisTicks linear', () => {
     expect(v.every((x) => x % 360 === 0)).toBe(true);
     expect(v.length).toBeGreaterThanOrEqual(5);
   });
-  test('ms when the time window is under 0.1 s, at any length or level', () => {
+  test('ms only when the whole window is within 0.1 s of zero, at any length or level', () => {
     const t = axisTicks(spec({ domain: [0, 0.05], length: 1000, quantity: 'time' }));
     expect(t.unit).toBe('ms');
     expect(t.major.map((m) => m.text)).toEqual(['0','5','10','15','20','25','30','35','40','45','50']);
     const s = axisTicks(spec({ domain: [0, 2], length: 1000, quantity: 'time' }));
     expect(s.unit).toBeUndefined();
     expect(s.major.map((m) => m.text)).toEqual(['0','0.2','0.4','0.6','0.8','1','1.2','1.4','1.6','1.8','2']);
-    expect(axisTicks(spec({ domain: [0, 0.002], length: 600, quantity: 'time' })).unit).toBe('ms');
-    // The boundary: a 0.1 s window stays in s, anything shorter reads ms.
-    expect(axisTicks(spec({ domain: [0, 0.1], length: 600, quantity: 'time' })).unit).toBeUndefined();
-    expect(axisTicks(spec({ domain: [0, 0.099], length: 600, quantity: 'time' })).unit).toBe('ms');
-    expect(axisTicks(spec({ domain: [0.2, 0.3], length: 600, quantity: 'time' })).unit).toBeUndefined();
+    const unit = (domain: [number, number], over: Partial<AxisSpec> = {}) =>
+      axisTicks(spec({ domain, length: 600, quantity: 'time', ...over })).unit;
+    expect(unit([0, 0.002])).toBe('ms');
+    expect(unit([0, 0.099])).toBe('ms');
+    expect(unit([-0.05, 0.05])).toBe('ms');
+    expect(unit([0.05, 0.099])).toBe('ms');
+    // The boundary: a window reaching 0.1 s from zero stays in s.
+    expect(unit([0, 0.1])).toBeUndefined();
+    expect(unit([-0.1, 0.05])).toBeUndefined();
+    // A short window far from zero stays in s: 25, 25.01 …, not 25000 … ms.
+    expect(unit([0.2, 0.3])).toBeUndefined();
+    expect(unit([0.5, 0.55])).toBeUndefined();
+    const far = axisTicks(spec({ domain: [25, 25.08], length: 600, quantity: 'time' }));
+    expect(far.unit).toBeUndefined();
+    expect(far.major[0].text).toBe('25');
+    expect(['25.01', '25.02']).toContain(far.major[1].text);
+    expect(unit([1234.5, 1234.58])).toBeUndefined();
     // The unit is a property of the window, so a figure and the screen agree.
-    for (const length of [120, 300, 1500]) for (const level of GRID_LEVELS) {
-      expect(axisTicks(spec({ domain: [0, 0.08], length, level, quantity: 'time' })).unit).toBe('ms');
-      expect(axisTicks(spec({ domain: [0, 0.5], length, level, quantity: 'time' })).unit).toBeUndefined();
-      expect(axisTicks(spec({ domain: [0, 0.08], length, level, orient: 'y', quantity: 'time' })).unit).toBe('ms');
+    for (const length of [120, 300, 1500]) for (const level of GRID_LEVELS) for (const orient of ['x', 'y'] as const) {
+      expect(unit([0, 0.08], { length, level, orient })).toBe('ms');
+      expect(unit([-0.05, 0.05], { length, level, orient })).toBe('ms');
+      expect(unit([0, 0.5], { length, level, orient })).toBeUndefined();
+      expect(unit([25, 25.08], { length, level, orient })).toBeUndefined();
     }
   });
   test('a given step is used instead of choosing one, and the chosen step is returned', () => {

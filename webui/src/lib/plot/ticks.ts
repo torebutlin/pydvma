@@ -13,9 +13,9 @@
  * greedily where they fit, and grid every 2-9 x 10^n; a log window under one
  * decade uses the linear rule with positions measured on the log scale.
  * The printed unit is decided from the domain alone, before any ticks:
- * frequency in kHz once the top reaches 10 000 Hz, time in ms when the window
- * is under 0.1 s (`MS_BELOW_S`), so every size and grid level of the same
- * window (screen or saved figure) prints the same unit.
+ * frequency in kHz once the top reaches 10 000 Hz, time in ms when the whole
+ * window lies within 0.1 s of zero (`MS_BELOW_S`), so every size and grid
+ * level of the same window (screen or saved figure) prints the same unit.
  * Unit-tested in `tests/plot/ticks.test.ts`.
  */
 
@@ -80,9 +80,11 @@ export interface AxisTicks {
 export const TICK_EM = { targetX: 6, targetY: 3, gapX: 1, gapY: 0.5, minorMin: 0.4 } as const;
 
 /**
- * A time axis whose window (top minus bottom) is shorter than this, in s,
- * prints in ms. Decided from the window, not the ticks, so the screen and a
- * saved figure of the same window agree whatever their size or grid level.
+ * A time axis whose whole window lies within this many seconds of zero
+ * (max(|lo|, |hi|) under it) prints in ms. Decided from the window, not the
+ * ticks, so the screen and a saved figure of the same window agree whatever
+ * their size or grid level; a short window far from zero (25 to 25.08 s)
+ * stays in s rather than reading 25000 ms.
  */
 export const MS_BELOW_S = 0.1;
 
@@ -338,8 +340,9 @@ function chooseLog(spec: AxisSpec) {
  * on log positions. A log spec with a non-positive bottom is treated as
  * linear. Units are decided from the domain before the ticks: frequency axes
  * whose top reaches 10000 print in kHz (log axes too), and time axes whose
- * window is under `MS_BELOW_S` (0.1 s) print in ms. `spec.step` (data units)
- * replaces the linear rule's choice of step; the step used is returned.
+ * whole window lies within `MS_BELOW_S` (0.1 s) of zero print in ms.
+ * `spec.step` (data units) replaces the linear rule's choice of step; the
+ * step used is returned.
  */
 export function axisTicks(input: AxisSpec): AxisTicks {
   const [lo, hi] = input.domain;
@@ -365,6 +368,7 @@ export function axisTicks(input: AxisSpec): AxisTicks {
     };
   };
   if (spec.quantity === 'freq' && hi >= 10000) return inUnit('kHz');
-  if (spec.quantity === 'time' && hi - lo < MS_BELOW_S * (1 - 1e-9)) return inUnit('ms');
+  const nearZero = Math.max(Math.abs(lo), Math.abs(hi)) < MS_BELOW_S * (1 - 1e-9);
+  if (spec.quantity === 'time' && nearZero) return inUnit('ms');
   return inUnit();
 }
