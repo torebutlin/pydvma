@@ -1711,7 +1711,7 @@
   // Ranges come from `sonoWindow` — the committed range (or full extent) with
   // the log DC-row guard applied — the SAME window the heat painter samples,
   // so axis ticks and heat rows always share one fLo..fHi / tLo..tHi mapping.
-  // `yLogAxis` drives the log-y decade ticks (see build.ts) — distinct from
+  // `yLogAxis` drives the log-y ticks (`axisTicks`, see build.ts) — distinct from
   // `yScale`'s dB transform.
   const sonoAxisModel = $derived<PlotModel>({
     lines: [], xLabel: 'Time (s)', yLabel: 'Frequency (Hz)',

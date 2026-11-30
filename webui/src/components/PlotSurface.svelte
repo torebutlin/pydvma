@@ -62,8 +62,7 @@
    * whole surface (publication figures, 2026-11-24).
    */
   import { buildPlot, dataExtent, type PlotModel } from '../lib/plot/build';
-  import { fmtTick } from '../lib/plot/scales';
-  import { minPositiveX } from '../lib/plot/logFloor';
+    import { minPositiveX } from '../lib/plot/logFloor';
   import { rubberBandToRange, clampToData, panBy, boxTouchesAxis, panTouchesAxis } from '../lib/plot/zoom';
   import { CHROME } from '../lib/plot/chrome';
   import type { ViewState } from '../lib/stores/viewstate';
@@ -269,9 +268,6 @@
   );
 
   const built = $derived(width > 0 && height > 0 ? buildPlot(renderModel, pw, ph) : null);
-  const xSpan = $derived(built ? built.xDomain[1] - built.xDomain[0] : 1);
-  const ySpan = $derived(built ? built.yDomain[1] - built.yDomain[0] : 1);
-  const y2Span = $derived(model.y2Range ? model.y2Range[1] - model.y2Range[0] : 1);
 
   // ---- Pointer interaction (only when a viewState store is wired) ----
 
@@ -549,31 +545,39 @@
         <clipPath id={clipId}><rect x="0" y="0" width={pw} height={ph} /></clipPath>
       </defs>
 
-      {#each built.xTicks as t (t.v)}
+      {#if !overlay}
+        {#each built.xMinor as px, i (i)}
+          <line data-role="axis" class="grid minor" x1={ox + px} y1={oy} x2={ox + px} y2={oy + ph} stroke={CHROME.grid} />
+        {/each}
+        {#each built.yMinor as px, i (i)}
+          <line data-role="axis" class="grid minor" x1={ox} y1={oy + px} x2={ox + pw} y2={oy + px} stroke={CHROME.grid} />
+        {/each}
+      {/if}
+      {#each built.xTicks as t, i (i)}
         {#if !overlay}
-          <line data-role="axis" class="grid" x1={ox + t.px} y1={oy} x2={ox + t.px} y2={oy + ph} stroke={CHROME.grid} />
+          <line data-role="axis" class="grid" x1={ox + t.px} y1={oy} x2={ox + t.px} y2={oy + ph} stroke={CHROME.gridMajor} />
         {/if}
         <text data-role="axis" class="tick" x={ox + t.px} y={oy + ph + 15} text-anchor="middle" fill={CHROME.axis}
-          >{fmtTick(t.v, xSpan)}</text>
+          >{t.text}</text>
       {/each}
-      {#each built.yTicks as t (t.v)}
+      {#each built.yTicks as t, i (i)}
         {#if !overlay}
-          <line data-role="axis" class="grid" x1={ox} y1={oy + t.px} x2={ox + pw} y2={oy + t.px} stroke={CHROME.grid} />
+          <line data-role="axis" class="grid" x1={ox} y1={oy + t.px} x2={ox + pw} y2={oy + t.px} stroke={CHROME.gridMajor} />
         {/if}
         <text data-role="axis" class="tick" x={ox - 7} y={oy + t.px + 3.5} text-anchor="end" fill={CHROME.axis}
-          >{fmtTick(t.v, ySpan)}</text>
+          >{t.text}</text>
       {/each}
-      {#each built.y2Ticks as t (t.v)}
+      {#each built.y2Ticks as t, i (i)}
         <text data-role="axis" class="tick" x={ox + pw + 7} y={oy + t.px + 3.5} text-anchor="start" fill={CHROME.axis}
-          >{fmtTick(t.v, y2Span)}</text>
+          >{t.text}</text>
       {/each}
 
       <rect data-role="axis" class="frame" x={ox} y={oy} width={pw} height={ph} fill="none" stroke={CHROME.frame} />
 
       <text data-role="axis" class="axlab" x={ox + pw / 2} y={height - 6} text-anchor="middle" fill={CHROME.axis}
-        >{model.xLabel}</text>
+        >{built.xLabel}</text>
       <text data-role="axis" class="axlab" transform="translate(14 {oy + ph / 2}) rotate(-90)"
-        text-anchor="middle" fill={CHROME.axis}>{model.yLabel}</text>
+        text-anchor="middle" fill={CHROME.axis}>{built.yLabel}</text>
       {#if model.y2Label && built.y2Ticks.length > 0}
         <!-- rotate(90) turns the glyphs' ascent towards +x, so they run to the
              RIGHT of the baseline: at width − 8 the 11.5 px label's ~9 px
@@ -678,8 +682,12 @@
     stroke: var(--border, #e3e6eb);
   }
   .grid {
-    /* On-screen colour; the SVG also carries the fixed CHROME.grid inline
-       attr, which this rule overrides. */
+    /* On-screen colour of a LABELLED line; the SVG also carries the fixed
+       CHROME.gridMajor inline attr, which this rule overrides. */
+    stroke: var(--grid-major);
+  }
+  .grid.minor {
+    /* An unlabelled line: the lighter weight (CHROME.grid inline). */
     stroke: var(--grid);
   }
   .tick {

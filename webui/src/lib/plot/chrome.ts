@@ -8,7 +8,7 @@
 // sync by hand:
 //
 //   bg    = --surface        (#ffffff)
-//   grid  = the .grid literal (#eef0f4)   ← not a token; a literal in app.css
+//   grid  = the .grid.minor literal (#eef0f4), gridMajor = the .grid literal (#e2e5ea)   ← not tokens; literals in app.css
 //   frame = --border         (#e3e6eb)
 //   axis  = --muted          (#66708a)
 //
@@ -20,6 +20,7 @@
 export const CHROME = {
   bg: '#ffffff',
   grid: '#eef0f4',
+  gridMajor: '#e2e5ea',
   frame: '#e3e6eb',
   axis: '#66708a',
 } as const;

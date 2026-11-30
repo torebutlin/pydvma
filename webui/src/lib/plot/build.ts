@@ -71,15 +71,17 @@ export interface PlotModel {
   squareAspect?: boolean;                          // Nyquist
   /**
    * X-axis mapping (R3 frequency lin↔log toggle). `'log'` maps the x
-   * domain through log10 with decade ticks, clamping a non-positive
-   * lower bound (e.g. a DC f=0 bin) to the first positive x datum and
+   * domain through log10 (ticks from `axisTicks` in `lib/plot/ticks.ts`, at
+   * the model's `grid` level: 1-2-5 labels by default), clamping a
+   * non-positive lower bound (e.g. a DC f=0 bin) to the first positive x datum and
    * dropping any x ≤ 0 sample. Absent/`'lin'` → the linear path, byte
    * for byte as before. Ignored on `squareAspect` (Nyquist) models,
    * whose axes are Real/Imag, not frequency.
    */
   xScale?: 'lin' | 'log';
   /**
-   * Y-axis mapping. `true` maps the y domain through log10 with decade ticks,
+   * Y-axis mapping. `true` maps the y domain through log10 (ticks from
+   * `axisTicks` in `lib/plot/ticks.ts`, at the model's `grid` level),
    * clamping a non-positive lower bound to the first positive datum (or the
    * caller-supplied positive `yRange[0]`) — the mirror of `xScale: 'log'` for
    * the y axis. Used ONLY by the sonogram's log-frequency axis; the magnitude
@@ -99,10 +101,7 @@ export interface PlotModel {
   grid?: GridLevel;
 }
 
-/**
- * Render-ready output: tick positions in px, one SVG path descriptor
- * per line, and the resolved domains (for zoom/pan bookkeeping).
- */
+/** One labelled tick: data value, pixel position along its axis, and the label text. */
 export interface BuiltTick { v: number; px: number; text: string }
 
 /** Font size (px) of the on-screen tick labels (PlotSurface's `.tick`, mono). */
@@ -115,6 +114,11 @@ export const SCREEN_TICK_FONT_PX = 10.5;
  */
 export interface BuildOptions { fontSize?: number; measure?: (text: string) => number }
 
+/**
+ * Render-ready output: labelled ticks and unlabelled grid-line positions in
+ * px (from `axisTicks`), resolved axis labels, one SVG path descriptor per
+ * line, and the resolved domains (for zoom/pan bookkeeping).
+ */
 export interface BuiltPlot {
   /** Labelled ticks, laid out for the plot's size (see `axisTicks`). */
   xTicks: BuiltTick[];
@@ -292,7 +296,8 @@ export function buildPlot(
 
   // Log-y (sonogram frequency axis): mirror the log-x path on the y axis —
   // clamp a non-positive lower bound (DC bin) to the first positive datum, map
-  // through log10, and label at decades. Never applies to Nyquist. The dB
+  // through log10; ticks come from `axisTicks` at the model's grid level.
+  // Never applies to Nyquist. The dB
   // magnitude views leave `yLogAxis` unset, so their y stays linear here.
   const logY = model.yLogAxis === true && !model.squareAspect;
   if (logY) yDomain = logDomain(yDomain, minPositiveY(model.lines));

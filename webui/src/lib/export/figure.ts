@@ -31,6 +31,7 @@ export type BackgroundMode = 'white' | 'transparent' | 'dark';
  *
  *   bg    CHROME.bg    (#ffffff) → #1b2130  (deep slate page)
  *   grid  CHROME.grid  (#eef0f4) → #2a3346  (dim grid on slate)
+ *   gridMajor CHROME.gridMajor (#e2e5ea) → #323b4d  (labelled lines)
  *   frame CHROME.frame (#e3e6eb) → #3a4356  (axis frame, brighter than grid)
  *   axis  CHROME.axis  (#66708a) → #c7cede  (legible light-grey text)
  *
@@ -51,6 +52,7 @@ export type BackgroundMode = 'white' | 'transparent' | 'dark';
 export const DARK_MAP: Readonly<Record<string, string>> = {
   [CHROME.bg]: '#1b2130', // plot-bg (screen and print)
   [CHROME.grid]: '#2a3346', // gridline stroke
+  [CHROME.gridMajor]: '#323b4d', // labelled gridline stroke
   [CHROME.frame]: '#3a4356', // frame stroke
   [CHROME.axis]: '#c7cede', // tick + axis-label fill
   [PRINT_CHROME.ink]: '#e6e9ef', // print text fill
