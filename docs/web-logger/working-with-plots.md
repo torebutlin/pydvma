@@ -131,17 +131,19 @@ plot gets more labels than a narrow one, and labels never overlap.
 - **Linear axes** use 1-2-5 steps, and a taller or wider plot gets more
   of them. Phase uses degree steps, such as 90° or 45° over ±180°.
 - A frequency axis whose top is 10 000 Hz or more shows kHz numbers and
-  the label **Frequency (kHz)**. A time axis that would need three or
-  more decimals of seconds shows ms and **Time (ms)**. The typed limits
-  in the toolbar panel stay in Hz and s, and say so.
+  the label **Frequency (kHz)**. A time axis showing less than 0.1 s shows
+  ms and **Time (ms)**. Both depend only on the range shown, so a saved
+  figure uses the same unit as the screen. The typed limits in the
+  toolbar panel stay in Hz and s, and say so.
 
 The **grid − / +** control in the toolbar changes this for the current
 view, in four steps: **coarse**, **auto** (the default), **fine** and
 **finest**. The word between the buttons shows the level; click it to
-return to **auto**. − and + grey out at the ends.
+return to **auto**. **−** greys out at coarse and **+** at finest.
 
 - **coarse** shows fewer labels. On a log axis it labels decades only,
-  with no lines between them.
+  with no lines between them; where decade labels would crowd, every
+  second (or third…) decade is labelled and the others keep a grid line.
 - **fine** keeps the labels and adds unlabelled lines between them. On a
   log axis it labels every 1 to 9 that fits.
 - **finest** adds more labels and lines. On a log axis it also draws

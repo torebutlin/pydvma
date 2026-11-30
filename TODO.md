@@ -669,6 +669,23 @@ was added 2026-09-29.
 - Automatic colours are still handed out afresh on a reload, so after deletes the unpicked lines can come back in other colours than they were saved in (never clashing with a pick); saving every line's colour would pin them, at the cost of `ui` keys on every item.
 - The compact dot-grid legend does not show a line's weight.
 
+### Axis tick follow-ups (2026-11-30)
+
+- "−" can equal auto on very short axes: the linear fallback (no step fits) ignores the level's spacing.
+- "+" adds no minor lines once the fallback has thinned the labels.
+- The exponent form (`2.0e-7`) applies to frequency below 10 kHz and to phase axes when the span is under 1e-6, not only to plain axes.
+- A degenerate domain (lo = hi) labels its one tick with 0 decimals.
+- Offset tiny spans can print identical exponent labels (the old `fmtTick` rule, kept).
+- Tick values are merged at 12 significant figures, so a span below ~1e-11 of its offset loses ticks.
+- The property tests do not check minor spacing or the unit back-conversion (kHz/ms values to Hz/s).
+- The fit-distance formula is duplicated in `chooseLinear` and `chooseLog`.
+- Print settle loop: the fallback branch is not pinned by a test, its docstring omits the no-fitting-pass case, and nothing checks directly that the drawn ticks are the ones rebuilt at the final frame.
+- The grid level word's accessible name is just "auto"/"fine": give it an `aria-label` and the buttons `aria-pressed`.
+- The level word hides by viewport (≤ 480 px), not by the toolbar strip's width.
+- On a phone the grid group widens the toolbar, which sets the plot column's width (the page already overflowed at 375 px).
+- The coherence axis at finest with an auto range like [0.95, 1] can touch the y2 label.
+- `DampingPanel` rebuilds `monoMeasure(10.5)` on every render.
+
 ## Backlog — hardware, acquisition & the next PC session
 
 - **Hardware lessons learnt** are consolidated in

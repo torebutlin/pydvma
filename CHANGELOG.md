@@ -17,10 +17,10 @@ follows [semantic versioning](https://semver.org/).
     whose count follows the axis length; phase uses degree steps.
     Labels never overlap.
   - **Units:** a frequency axis reaching 10 000 Hz or more shows kHz
-    ("Frequency (kHz)"), and a time axis needing three or more decimals of
-    seconds shows ms ("Time (ms)"). The toolbar's typed limits are
-    labelled `x (s)`, `x (Hz)`, `y (Hz)` and `freq (Hz)`, and stay in Hz
-    and s.
+    ("Frequency (kHz)"), and a time axis showing less than 0.1 s shows ms
+    ("Time (ms)"), so a saved figure uses the same unit as the screen. The
+    toolbar's typed limits are labelled `x (s)`, `x (Hz)`, `y (Hz)` and
+    `freq (Hz)`, and stay in Hz and s.
   - **Save Figure** lays its ticks out at its printed width instead of
     reusing the screen's, so narrow figures no longer have colliding
     numbers. A y-axis end number that would touch the first or last x
@@ -131,6 +131,9 @@ follows [semantic versioning](https://semver.org/).
   legend may still sit over the margins, but it stays inside the plot.
 - The coherence axis label on the right of the TF view is no longer cut
   off at the plot's edge.
+- On a Bode plot with coherence shown, the phase pane now lines up with
+  the magnitude pane: a frequency sits at the same place in both, and
+  both have the same frequency labels.
 - A figure save that wrote its PNG and then failed on the PDF now says the
   PNG was saved, instead of reading as though nothing was written.
 
