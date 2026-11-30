@@ -273,6 +273,30 @@ test.describe('Bode two-pane axis navigation (item 5)', () => {
   });
 });
 
+test.describe('Bode panes line up', () => {
+  test('with coherence on, both panes have the same frame and the same x ticks', async ({ page }) => {
+    await openTf(page);
+    await page.getByLabel('plot type').selectOption('bode');
+    await expect(page.locator('.bode-pane')).toHaveCount(2);
+    const read = () => page.evaluate(() => [...document.querySelectorAll('.bode-pane')].map((pane) => {
+      const svg = pane.querySelector('[data-testid="plot-svg"]')!;
+      const f = (svg.querySelector('rect.frame') as SVGGraphicsElement).getBoundingClientRect();
+      const ticks = [...svg.querySelectorAll('text.tick')] as SVGTextElement[];
+      return {
+        x: f.x, w: f.width,
+        xTicks: ticks.filter((t) => t.getAttribute('text-anchor') === 'middle').map((t) => t.textContent),
+        y2Ticks: ticks.filter((t) => t.getAttribute('text-anchor') === 'start').length,
+      };
+    }));
+    await expect.poll(async () => (await read())[0]?.y2Ticks ?? 0).toBeGreaterThan(0);  // coherence shown
+    const [mag, phase] = await read();
+    expect(phase.y2Ticks).toBe(0);
+    expect(Math.abs(mag.x - phase.x)).toBeLessThan(0.5);
+    expect(Math.abs(mag.w - phase.w)).toBeLessThan(0.5);
+    expect(phase.xTicks).toEqual(mag.xTicks);
+  });
+});
+
 test.describe('Coherence overlay axis control (item 6)', () => {
   test('the coherence right axis gets an auto | 0–1 control in the panel', async ({ page }) => {
     await openTf(page);

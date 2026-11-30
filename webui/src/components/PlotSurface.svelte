@@ -53,7 +53,7 @@
    * and the serialised SVG stays theme-independent (e2e theme.spec).
    *
    * Visual treatment ported from dev/mockups/round2-bench.html:
-   * margins L58/T16/B42, R18 (56 with a right axis), #eef0f4
+   * margins L58/T16/B42, R18 (56 with a right axis or `reserveRightAxis`), #eef0f4
    * gridlines, mono tick labels and muted axis labels.
    *
    * The data frame's position is published through the bindable `frame`
@@ -79,6 +79,7 @@
     onAutoFit = undefined,
     extentOverride = undefined,
     priorRangeOverride = undefined,
+    reserveRightAxis = false,
     frame = $bindable(),
   }: {
     model: PlotModel;
@@ -136,6 +137,14 @@
      * which everywhere else ARE the committed ones.
      */
     priorRangeOverride?: { x: [number, number] | null; y: [number, number] | null };
+    /**
+     * Keep the right-axis margin (56 px) even when this model has no right
+     * axis (`y2Range`). Stacked panes sharing an x axis pass it so their
+     * frames are the same width: App sets it on the Bode phase pane while the
+     * magnitude pane shows coherence, so a frequency sits at the same screen
+     * x in both panes and both get the same x ticks.
+     */
+    reserveRightAxis?: boolean;
     /**
      * OUTPUT (bind it): where the VISIBLE part of the data frame sits in the
      * plot host, px from each edge of this surface's parent element (the
@@ -216,9 +225,10 @@
   });
 
   // Margins from the mockup's plot engine (L=58, T=16, B=42; R widens
-  // to make room for right-axis tick labels when coherence is shown).
+  // to make room for right-axis tick labels when coherence is shown, or when
+  // the parent asks this pane to line up with one that shows them).
   const ML = 58, MT = 16, MB = 42;
-  const MR = $derived(model.y2Range ? 56 : 18);
+  const MR = $derived(model.y2Range || reserveRightAxis ? 56 : 18);
 
   const iw = $derived(Math.max(50, width - ML - MR));
   const ih = $derived(Math.max(50, height - MT - MB));

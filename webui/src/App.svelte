@@ -1910,8 +1910,10 @@
           </div>
           <div class="bode-pane">
             <!-- Phase pane: shares x, owns its y. Route gestures to phaseRange
-                 so a phase box-zoom never distorts the magnitude pane (item 5). -->
-            <PlotSurface model={phaseModel} {mode} {viewState}
+                 so a phase box-zoom never distorts the magnitude pane (item 5).
+                 It keeps the coherence axis's right margin while the magnitude
+                 pane shows one, so both frames (and their x ticks) line up. -->
+            <PlotSurface model={phaseModel} {mode} {viewState} reserveRightAxis={!!model.y2Range}
               onCommit={(r) => viewState.setBodePhaseRange(r.x, r.y)}
               onAutoFit={() => viewState.setPhaseRange({ x: null, y: null })} />
           </div>
