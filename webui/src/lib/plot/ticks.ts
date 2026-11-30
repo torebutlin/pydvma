@@ -52,9 +52,11 @@ export interface AxisSpec {
   /**
    * Major step to use instead of choosing one, in data units (Hz, s; never
    * kHz or ms). Only the linear rule reads it (a linear axis, or a log window
-   * under one decade); a log axis of a decade or more ignores it. The minor
-   * lines follow from it as usual, and labels that would collide are thinned.
-   * `buildPlot` uses it to give both axes of a square (Nyquist) plot one step.
+   * under one decade); a log axis of a decade or more ignores it. Every
+   * multiple of it is a grid line: labels that would collide are thinned and
+   * the thinned-away ticks stay as minor lines; levels 1 and 2 subdivide it as
+   * usual. `buildPlot` uses it to give both axes of a square (Nyquist) plot
+   * one grid step.
    */
   step?: number;
 }
@@ -168,7 +170,9 @@ function tickText(v: number, step: number, plainExp: boolean): string {
 
 /**
  * Linear tick choice entirely in display units (no unit logic). `forced`, in
- * those display units, replaces the step ladder with that one step.
+ * those display units, replaces the step ladder with that one step, and every
+ * multiple of it stays a grid line: labels that collide are thinned, the
+ * thinned-away ticks become minor lines, and levels 1 and 2 still subdivide.
  */
 function chooseLinear(spec: AxisSpec, lo: number, hi: number, allowUnit: boolean, forced?: number) {
   const { length, orient, fontSize, measure, level } = spec;
@@ -179,7 +183,8 @@ function chooseLinear(spec: AxisSpec, lo: number, hi: number, allowUnit: boolean
   const target = (orient === 'x' ? TICK_EM.targetX : TICK_EM.targetY) * em * LEVEL_SPACING[level];
   const fitDist = (a: string, b: string) =>
     orient === 'x' ? (measure(a) + measure(b)) / 2 + TICK_EM.gapX * em : em + TICK_EM.gapY * em;
-  const steps = forced !== undefined && forced > 0 && Number.isFinite(forced) ? [forced] : ladder(span, phase);
+  const isForced = forced !== undefined && forced > 0 && Number.isFinite(forced);
+  const steps = isForced ? [forced] : ladder(span, phase);
   const label = (vals: number[], step: number) => vals.map((v) => ({ v, text: tickText(v, step, plainExp) }));
   const px = (step: number) => (step / span) * length;
   // On a log axis the window is under one decade (see axisTicks): equal steps
@@ -224,15 +229,18 @@ function chooseLinear(spec: AxisSpec, lo: number, hi: number, allowUnit: boolean
   }
   const step = steps[chosen];
   let minor: number[] = [];
-  if ((level === 1 || level === 2) && !thinned && step !== undefined) {
+  if (step !== undefined) {
     const minorFits = (div: number) => {
       const ms = step / div;
       const all = tickValues(lo, hi, ms);
       return { ms, all, ok: (spec.log ? Math.min(...gapsOf(all, ms)) : px(ms)) >= TICK_EM.minorMin * em };
     };
-    let tryDiv = minorFits(divisorFor(step, phase));
-    if (!tryDiv.ok) tryDiv = minorFits(2);
-    if (tryDiv.ok) {
+    // A given step is the grid's step whatever the labels do: it subdivides
+    // even when labels were thinned, and a thinned-away tick keeps its line.
+    let tryDiv = (level === 1 || level === 2) && (!thinned || isForced) ? minorFits(divisorFor(step, phase)) : null;
+    if (tryDiv && !tryDiv.ok) tryDiv = minorFits(2);
+    if ((!tryDiv || !tryDiv.ok) && isForced && thinned) tryDiv = minorFits(1);
+    if (tryDiv?.ok) {
       const majors = new Set(major.map((m) => m.v));
       minor = tryDiv.all.filter((v) => !majors.has(v));
     }

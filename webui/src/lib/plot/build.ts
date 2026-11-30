@@ -241,8 +241,9 @@ function upperBound(x: ArrayLike<number>, v: number): number {
  * kHz/ms-resolved axis labels), so a wider plot gets more labels. `opts`
  * gives the tick font size and width measurer in those units (default: the
  * on-screen mono tick font). Domains are computed as they always were. On a
- * `squareAspect` model both axes share one step, the coarser of the two
- * choices (`AxisSpec.step`), so the grid cells are square.
+ * `squareAspect` model both axes share one grid step (`AxisSpec.step`), so the
+ * grid cells are square: the coarser of the two axes' own picks when it
+ * leaves both axes at least two numbers, else the finer one.
  *
  * Decimation strategy per line:
  * - Nyquist (`squareAspect`): x is parametric, so min-max decimation
@@ -354,13 +355,19 @@ export function buildPlot(
     level, quantity: model.yQuantity };
   let xt = axisTicks(xSpec);
   let yt = axisTicks(ySpec);
-  // A square (Nyquist) plot draws square grid cells: both axes take ONE step,
-  // the coarser of the two picks (x aims at wider label gaps than y, so they
-  // would otherwise differ), and the other axis is ticked again at it.
-  if (model.squareAspect && xt.step !== undefined && yt.step !== undefined
-    && Math.abs(xt.step - yt.step) > 1e-9 * Math.max(xt.step, yt.step)) {
-    if (xt.step > yt.step) yt = axisTicks({ ...ySpec, step: xt.step });
-    else xt = axisTicks({ ...xSpec, step: yt.step });
+  // A square (Nyquist) plot draws square grid cells: both axes are ticked
+  // again at ONE step (x aims at wider label gaps than y, so their own picks
+  // differ). The coarser pick, when it leaves both axes at least two numbers;
+  // the spans are equal but the offsets are not, so a coarse step can fit
+  // only one multiple in the other window. Otherwise the finer pick, at which
+  // the wider-pitched axis thins its labels and keeps the dropped ticks as
+  // grid lines (`AxisSpec.step`).
+  if (model.squareAspect && xt.step !== undefined && yt.step !== undefined) {
+    const at = (step: number) => [axisTicks({ ...xSpec, step }), axisTicks({ ...ySpec, step })];
+    const coarse = Math.max(xt.step, yt.step), fine = Math.min(xt.step, yt.step);
+    let [xs, ys] = at(coarse);
+    if ((xs.major.length < 2 || ys.major.length < 2) && fine < coarse) [xs, ys] = at(fine);
+    xt = xs; yt = ys;
   }
   const y2t = model.y2Range
     ? axisTicks({ domain: model.y2Range, log: false, length: height, orient: 'y', fontSize, measure, level })

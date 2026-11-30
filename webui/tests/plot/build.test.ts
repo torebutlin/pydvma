@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest';
-import { buildPlot } from '../../src/lib/plot/build';
+import { buildPlot, SCREEN_TICK_FONT_PX } from '../../src/lib/plot/build';
+import { axisTicks, GRID_LEVELS, monoMeasure, type GridLevel } from '../../src/lib/plot/ticks';
 
 const line = (yAxis: 'left' | 'right' = 'left') => ({
   x: Float64Array.from({ length: 1000 }, (_, i) => i / 500),
@@ -331,33 +332,60 @@ test('y2 ticks carry text', () => {
   expect(b.y2Ticks.every((t) => t.text.length > 0)).toBe(true);
 });
 
-/** Distinct px gaps between adjacent grid lines (labelled and not) of one axis. */
+/** Px gaps between adjacent grid lines (labelled and not) of one axis, ascending order. */
 const gridGaps = (ticks: Array<{ px: number }>, minor: number[]): number[] => {
   const all = [...ticks.map((t) => t.px), ...minor].sort((a, b) => a - b);
   return all.slice(1).map((p, i) => Math.abs(p - all[i]));
 };
 
-test('Nyquist (squareAspect) ticks both axes at one step, minors too', () => {
+/** The ticks an axis of a built square plot would get on its own (no shared step). */
+const ownTicks = (domain: [number, number], orient: 'x' | 'y', side: number, level: GridLevel) =>
+  axisTicks({ domain, log: false, length: side, orient, fontSize: SCREEN_TICK_FONT_PX,
+    measure: monoMeasure(SCREEN_TICK_FONT_PX), level });
+
+const nyquist = (xRange: [number, number], yRange: [number, number], side: number, grid: GridLevel) =>
+  buildPlot({ lines: [], xLabel: 'Real', yLabel: 'Imag', squareAspect: true, xRange, yRange, grid }, side, side);
+
+test('Nyquist (squareAspect) grid lines share one step on both axes, and each axis keeps two numbers', () => {
   const ranges: Array<[[number, number], [number, number]]> = [
     [[0, 0.004], [-0.002, 0.003]],
     [[-1.3, 2.1], [-0.4, 0.9]],
     [[-5e-5, 1e-5], [-3e-5, 4e-5]],
     [[0, 70], [-40, 30]],
+    [[-0.8, 0.1], [-0.6, 0.05]],
+    [[2, 3], [-7.3, -6.1]],
   ];
+  let compared = 0;
   for (const [xRange, yRange] of ranges) for (const side of [150, 220, 300, 420, 640, 900]) {
-    for (const grid of [-1, 0, 1, 2] as const) {
-      const b = buildPlot({
-        lines: [], xLabel: 'Real', yLabel: 'Imag', squareAspect: true, xRange, yRange, grid,
-      }, side, side);
+    for (const grid of GRID_LEVELS) {
+      const b = nyquist(xRange, yRange, side, grid);
       const id = `${JSON.stringify(xRange)} ${JSON.stringify(yRange)} ${side} ${grid}`;
-      const step = (t: Array<{ v: number }>) => t.length > 1 ? t[1].v - t[0].v : NaN;
-      if (b.xTicks.length > 1 && b.yTicks.length > 1) {
-        expect(step(b.xTicks), id).toBeCloseTo(step(b.yTicks), 12);
-      }
+      // Each axis keeps at least two numbers wherever its own pick had them.
+      if (ownTicks(b.xDomain, 'x', side, grid).major.length >= 2) expect(b.xTicks.length, id + ' x').toBeGreaterThanOrEqual(2);
+      if (ownTicks(b.yDomain, 'y', side, grid).major.length >= 2) expect(b.yTicks.length, id + ' y').toBeGreaterThanOrEqual(2);
+      // Every gap between grid lines (labelled or not) is one size, the same on both axes.
       const gx = gridGaps(b.xTicks, b.xMinor), gy = gridGaps(b.yTicks, b.yMinor);
-      if (b.xMinor.length && b.yMinor.length) {
-        expect(Math.min(...gx), id).toBeCloseTo(Math.min(...gy), 6);
-      }
+      expect(gx.length, id).toBeGreaterThan(0);
+      expect(gy.length, id).toBeGreaterThan(0);
+      for (const g of [...gx, ...gy]) expect(g, id).toBeCloseTo(gx[0], 6);
+      compared++;
     }
+  }
+  expect(compared).toBe(144);
+});
+
+test('Nyquist: the shared step never leaves an axis with one number (re-review cases)', () => {
+  const cases: Array<[[number, number], [number, number], number, GridLevel]> = [
+    [[0, 70], [-40, 30], 220, 0],
+    [[-1.3, 2.1], [-0.4, 0.9], 300, -1],
+    [[-1.3, 2.1], [-0.4, 0.9], 420, -1],
+  ];
+  for (const [xRange, yRange, side, grid] of cases) {
+    const b = nyquist(xRange, yRange, side, grid);
+    const id = `${JSON.stringify(xRange)} ${JSON.stringify(yRange)} ${side} ${grid}`;
+    expect(b.xTicks.length, id).toBeGreaterThanOrEqual(2);
+    expect(b.yTicks.length, id).toBeGreaterThanOrEqual(2);
+    const gx = gridGaps(b.xTicks, b.xMinor), gy = gridGaps(b.yTicks, b.yMinor);
+    for (const g of [...gx, ...gy]) expect(g, id).toBeCloseTo(gx[0], 6);
   }
 });
