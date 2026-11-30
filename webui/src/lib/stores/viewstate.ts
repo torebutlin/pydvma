@@ -399,11 +399,6 @@ export function createViewState() {
   function setBlaSigma(on: boolean) { patch(get(active), v => ({ ...v, blaSigma: on })); }
 
   /**
-   * Set the ACTIVE view's frequency x-axis scale (`'lin'`/`'log'`).
-   * Scoped to the active view (like `setPlotType`) because it is only
-   * ever driven from the active view's toolbar/card.
-   */
-  /**
    * Set the ACTIVE view's grid density (−1 coarse … 2 finest; out-of-range
    * values clamp, non-numbers fall back to auto). A display mode: no history
    * entry, and zooms/auto-fits leave it alone.
@@ -413,6 +408,12 @@ export function createViewState() {
     const g = (Number.isFinite(n) ? Math.max(GRID_LEVELS[0], Math.min(GRID_LEVELS[GRID_LEVELS.length - 1], Math.round(n))) : 0) as GridLevel;
     patch(get(active), v => ({ ...v, grid: g }));
   }
+
+  /**
+   * Set the ACTIVE view's frequency x-axis scale (`'lin'`/`'log'`).
+   * Scoped to the active view (like `setPlotType`) because it is only
+   * ever driven from the active view's toolbar/card.
+   */
   function setXScale(s: AxisScale) { patch(get(active), v => ({ ...v, xScale: s })); }
 
   /**

@@ -406,7 +406,7 @@ test.describe('@engine', () => {
     const linYTicks = await sonoYTickValues(page);
 
     // Toggle the frequency y-axis to log. The heat rows remap through log10 and
-    // the axis ticks move to decades, so the COMPOSITED image must visibly move.
+    // the axis ticks move to log positions, so the COMPOSITED image must visibly move.
     await page.getByTestId('sono-yscale-toggle').getByRole('button', { name: 'log' }).click();
     await expect.poll(async () => pngPixelDiffFrac(page, linY, await heat.screenshot()))
       .toBeGreaterThan(0.05);
@@ -753,7 +753,8 @@ test.describe('@engine', () => {
     // Log-y on the CWT's NATIVE log-spaced grid (the standing TODO): the renderer
     // maps each source frequency VALUE to a pixel, so a non-uniform grid remaps
     // correctly. Toggling y=log must visibly move the composited image and land
-    // decade ticks — with the wavelet's full low-frequency detail now shown.
+    // log-positioned labels (1, 2, 5 x 10^n) — with the wavelet's full
+    // low-frequency detail now shown.
     const heat = page.getByTestId('sono-canvas');
     const linY = await heat.screenshot();
     await page.getByTestId('sono-yscale-toggle').getByRole('button', { name: 'log' }).click();

@@ -62,7 +62,7 @@
    * whole surface (publication figures, 2026-11-24).
    */
   import { buildPlot, dataExtent, type PlotModel } from '../lib/plot/build';
-    import { minPositiveX } from '../lib/plot/logFloor';
+  import { minPositiveX } from '../lib/plot/logFloor';
   import { rubberBandToRange, clampToData, panBy, boxTouchesAxis, panTouchesAxis } from '../lib/plot/zoom';
   import { CHROME } from '../lib/plot/chrome';
   import type { ViewState } from '../lib/stores/viewstate';
@@ -547,7 +547,7 @@
       xmlns="http://www.w3.org/2000/svg"
       viewBox="0 0 {width} {height}"
       role="img"
-      aria-label={model.yLabel + ' vs ' + model.xLabel}
+      aria-label={built.yLabel + ' vs ' + built.xLabel}
     >
       <rect data-role="plot-bg" class="plot-bg" class:overlay-bg={overlay} x="0" y="0" width={width} height={height}
         fill={overlay ? 'transparent' : CHROME.bg} />
