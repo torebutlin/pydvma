@@ -103,7 +103,7 @@ export function dampingSpectrumFigure(p: DampingPeaksResult, widthMm: number): P
     entries.push({ label: `Threshold ${fmtThreshold(p.threshold)}`, color: PEAK_COLOR, style: 'dash', faded: false });
   }
   const model: PlotModel = {
-    lines, xLabel: 'Frequency (Hz)', yLabel: 'Normalised |S|', xRange: dom.x, yRange: dom.y,
+    lines, xLabel: 'Frequency (Hz)', xQuantity: 'freq', yLabel: 'Normalised |S|', xRange: dom.x, yRange: dom.y,
   };
   return figure(model, entries, widthMm);
 }
@@ -126,7 +126,7 @@ export function dampingDecayFigure(p: DampingPeaksResult, widthMm: number): Prin
     lines.push(line(f.tFit, f.realFit, color, 2.4));
     entries.push({ label: `${f.fPeak.toFixed(1)} Hz, Qn = ${f.Qn.toFixed(0)}`, color, style: 'xline', faded: false });
   });
-  const model: PlotModel = { lines, xLabel: 'Time (s)', yLabel: 'Re log(S)', xRange: dom.x, yRange: dom.y };
+  const model: PlotModel = { lines, xLabel: 'Time (s)', xQuantity: 'time', yLabel: 'Re log(S)', xRange: dom.x, yRange: dom.y };
   return figure(model, entries, widthMm);
 }
 
@@ -160,6 +160,6 @@ export function dampingEdcFigure(b: DampingBandsResult, widthMm: number): PrintF
     entries.push({ label: bandLabel(d.fc), color, style: 'line', faded: false });
   });
   if (anyFit) entries.push({ label: 'T60 fit (dashed)', color: FIT_KEY_COLOR, style: 'dash', faded: false });
-  const model: PlotModel = { lines, xLabel: 'Time (s)', yLabel: 'EDC (dB)', xRange: dom.x, yRange: dom.y };
+  const model: PlotModel = { lines, xLabel: 'Time (s)', xQuantity: 'time', yLabel: 'EDC (dB)', xRange: dom.x, yRange: dom.y };
   return figure(model, entries, widthMm);
 }

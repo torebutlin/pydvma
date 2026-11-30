@@ -33,6 +33,7 @@ describe('dampingFigure', () => {
     const m = i.panes[0].model;
     expect([m.xLabel, m.yLabel]).toEqual(['Frequency (Hz)', 'Normalised |S|']);
     expect(m.xRange).toEqual([-6, 306]); expect(m.yRange).toEqual([0, 1.06]);
+    expect(m.xQuantity).toBe('freq');
     expect(Array.from(m.lines[0].y)).toEqual([0, 1, 0.25, 0.5]);
     expect(m.lines[0]).toMatchObject({ color: '#4f46e5', width: 1.3, dashed: false });
     expect(m.lines[1]).toMatchObject({ color: '#dc2626', marker: 'o', markerOnly: true });
@@ -57,6 +58,7 @@ describe('dampingFigure', () => {
     const i = dampingDecayFigure(peaks, 160)!;
     const m = i.panes[0].model;
     expect([m.xLabel, m.yLabel]).toEqual(['Time (s)', 'Re log(S)']);
+    expect(m.xQuantity).toBe('time');
     expect(m.lines).toHaveLength(4);
     expect(m.lines[0]).toMatchObject({ color: LINE_PALETTE[0], marker: 'x', markerOnly: true, width: 1.1, opacity: 0.75 });
     expect(m.lines[1]).toMatchObject({ color: LINE_PALETTE[0], width: 2.4, dashed: false });
@@ -68,6 +70,7 @@ describe('dampingFigure', () => {
     const i = dampingEdcFigure(bands, 160)!;
     const m = i.panes[0].model;
     expect([m.xLabel, m.yLabel, m.yRange]).toEqual(['Time (s)', 'EDC (dB)', [-70, 3]]);
+    expect(m.xQuantity).toBe('time');
     expect(m.lines.map((l) => l.dashed)).toEqual([false, true, false, false]);
     expect(m.lines[0]).toMatchObject({ width: 1.4, opacity: 0.9 }); expect(m.lines[1]).toMatchObject({ width: 2 });
     expect(Array.from(m.lines[2].x)).toEqual([0.8, 0.8]);

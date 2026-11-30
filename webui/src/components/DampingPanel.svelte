@@ -40,7 +40,7 @@
   import type { DampingStore, DampingMode, DampingChart, BandLadder, BandMetric } from '../lib/stores/damping';
   import { bandFlagReason, dampingBandsCsv } from '../lib/stores/damping';
   import { LINE_PALETTE } from '../lib/stores/selection';
-  import { niceTicks, fmtTick } from '../lib/plot/scales';
+  import { axisTicks, axisLabel, monoMeasure, type AxisQuantity } from '../lib/plot/ticks';
   import { CHROME } from '../lib/plot/chrome';
   import { figureBytes } from '../lib/export/figure';
   import { figureFormats, figureNotes, figureOptions, figureSaveError, clampFigureWidth, type FigureFormat }
@@ -231,27 +231,26 @@
   }
 </script>
 
-{#snippet frame(w: number, h: number, dom: MiniDomain, xlab: string, ylab: string)}
+{#snippet frame(w: number, h: number, dom: MiniDomain, xlab: string, ylab: string, xq?: AxisQuantity)}
   <!-- Chart chrome: plot-bg rect + axis elements with inline CHROME hexes
        (scoped CSS wins on screen). A chart's Save draws a print figure from
        the same data (lib/export/dampingFigure.ts), not from this SVG. -->
   <rect data-role="plot-bg" class="mini-bg" x="0" y="0" width={w} height={h} fill={CHROME.bg} />
   <rect data-role="axis" x={ML} y={MT} width={iw(w)} height={ih(h)} class="mini-frame"
     fill="none" stroke={CHROME.frame} />
-  {#each niceTicks(dom.x[0], dom.x[1], 5) as tv (tv)}
-    {#if tv >= dom.x[0] && tv <= dom.x[1]}
-      <text data-role="axis" x={ML + pxX(tv, dom, iw(w))} y={h - 10} class="tick mini-tick"
-        text-anchor="middle" fill={CHROME.axis}>{fmtTick(tv, dom.x[1] - dom.x[0])}</text>
-    {/if}
+  {@const tm = monoMeasure(10.5)}
+  {@const xt = axisTicks({ domain: dom.x, log: false, length: iw(w), orient: 'x', fontSize: 10.5, measure: tm, level: 0, quantity: xq })}
+  {@const yt = axisTicks({ domain: dom.y, log: false, length: ih(h), orient: 'y', fontSize: 10.5, measure: tm, level: 0 })}
+  {#each xt.major as t, i (i)}
+    <text data-role="axis" x={ML + pxX(t.v, dom, iw(w))} y={h - 10} class="tick mini-tick"
+      text-anchor="middle" fill={CHROME.axis}>{t.text}</text>
   {/each}
-  {#each niceTicks(dom.y[0], dom.y[1], 4) as tv (tv)}
-    {#if tv >= dom.y[0] && tv <= dom.y[1]}
-      <text data-role="axis" x={ML - 5} y={MT + pxY(tv, dom, ih(h)) + 3} class="tick mini-tick"
-        text-anchor="end" fill={CHROME.axis}>{fmtTick(tv, dom.y[1] - dom.y[0])}</text>
-    {/if}
+  {#each yt.major as t, i (i)}
+    <text data-role="axis" x={ML - 5} y={MT + pxY(t.v, dom, ih(h)) + 3} class="tick mini-tick"
+      text-anchor="end" fill={CHROME.axis}>{t.text}</text>
   {/each}
   <text data-role="axis" x={ML + iw(w) / 2} y={h - 0.5} class="mini-lab" text-anchor="middle"
-    fill={CHROME.axis}>{xlab}</text>
+    fill={CHROME.axis}>{axisLabel(xlab, xt.unit)}</text>
   <text data-role="axis" x={11} y={MT + ih(h) / 2} class="mini-lab" text-anchor="middle"
     fill={CHROME.axis} transform="rotate(-90 11 {MT + ih(h) / 2})">{ylab}</text>
 {/snippet}
@@ -355,7 +354,7 @@
             <svg xmlns="http://www.w3.org/2000/svg" bind:this={specSvg} data-testid="damping-spectrum" viewBox="0 0 {specW} {specH}"
               role="img" aria-label="Start-slice spectrum with peak threshold"
               onclick={() => toggleExpand('spectrum')}>
-              {@render frame(specW, specH, specDom, 'Frequency (Hz)', 'norm |S|')}
+              {@render frame(specW, specH, specDom, 'Frequency (Hz)', 'norm |S|', 'freq')}
               <g>
                 <polyline class="dp-spec-line" fill="none" stroke="#4f46e5" stroke-width="1.3"
                   points={polylinePoints(specNorm.freq, specNorm.norm, specDom, iw(specW), ih(specH))}
@@ -398,7 +397,7 @@
             <svg xmlns="http://www.w3.org/2000/svg" data-testid="damping-decay" viewBox="0 0 {decayW} {decayH}"
               role="img" aria-label="Per-mode decay fits"
               onclick={() => toggleExpand('decay')}>
-              {@render frame(decayW, decayH, decayDom, 'Time (s)', 'Re log(S)')}
+              {@render frame(decayW, decayH, decayDom, 'Time (s)', 'Re log(S)', 'time')}
               {#each dmp.peaks.fits as f, i (i)}
                 <g transform="translate({ML},{MT})">
                   {#each markerIndices(f.tFit.length) as k (k)}
@@ -442,7 +441,7 @@
             <svg xmlns="http://www.w3.org/2000/svg" data-testid="damping-edc" viewBox="0 0 {edcW} {edcH}" role="img"
               aria-label="Band energy-decay curves"
               onclick={() => toggleExpand('edc')}>
-              {@render frame(edcW, edcH, edcDom, 'Time (s)', 'EDC (dB)')}
+              {@render frame(edcW, edcH, edcDom, 'Time (s)', 'EDC (dB)', 'time')}
               {#each dmp.bands.bandData as b, i (i)}
                 <g transform="translate({ML},{MT})">
                   <polyline class="dp-edc" fill="none" stroke={colour(i)} stroke-width="1.4" opacity="0.9"
