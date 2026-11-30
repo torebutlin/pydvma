@@ -41,6 +41,7 @@ export type BackgroundMode = 'white' | 'transparent' | 'dark';
  *   ink   PRINT_CHROME.ink   (#1d2027) → #e6e9ef  (near-white text)
  *   frame PRINT_CHROME.frame (#3f4652) → #aab2c0  (light axes frame)
  *   grid  PRINT_CHROME.grid  (#dfe2e7) → #2a3346  (dim grid on slate)
+ *   gridMinor PRINT_CHROME.gridMinor (#eceef1) → #232b3a  (minor lines, dimmer still)
  *   card  PRINT_CHROME.card  (#c5cad3) → #3a4356  (legend card border)
  *
  * No mapped value is itself a key, so restyling twice is stable.
@@ -58,6 +59,7 @@ export const DARK_MAP: Readonly<Record<string, string>> = {
   [PRINT_CHROME.ink]: '#e6e9ef', // print text fill
   [PRINT_CHROME.frame]: '#aab2c0', // print frame stroke
   [PRINT_CHROME.grid]: '#2a3346', // print gridline stroke
+  [PRINT_CHROME.gridMinor]: '#232b3a', // print minor gridline stroke
   [PRINT_CHROME.card]: '#3a4356', // print legend card border
 };
 

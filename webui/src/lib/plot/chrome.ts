@@ -34,7 +34,9 @@ export type ChromeKey = keyof typeof CHROME;
  * - `bg` `#ffffff`: the canvas background (the same hex as `CHROME.bg`).
  * - `ink` `#1d2027`: tick numbers, axis labels and legend text.
  * - `frame` `#3f4652`: the axes frame, drawn 0.6 pt wide.
- * - `grid` `#dfe2e7`: the gridlines, drawn 0.4 pt wide.
+ * - `grid` `#dfe2e7`: the labelled gridlines, drawn 0.4 pt wide.
+ * - `gridMinor` `#eceef1`: the unlabelled (minor) gridlines of a finer grid
+ *   level, drawn 0.3 pt wide.
  * - `card` `#c5cad3`: the legend card's border, drawn 0.5 pt wide.
  *
  * Darker than `CHROME`, because a printed figure is read on paper, not beside
@@ -46,5 +48,6 @@ export const PRINT_CHROME = {
   ink: '#1d2027',
   frame: '#3f4652',
   grid: '#dfe2e7',
+  gridMinor: '#eceef1',
   card: '#c5cad3',
 } as const;

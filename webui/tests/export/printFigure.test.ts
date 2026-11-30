@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { printFigureSvg, printTick, BODE_SPLIT, PANE_GAP_PT, FIGURE_ASPECTS, PRINT_TYPE, UNITS_PER_PT, type PrintFigure }
+import { printFigureSvg, printTick, BODE_SPLIT, PANE_GAP_PT, FIGURE_ASPECTS, PRINT_TYPE, UNITS_PER_PT, type PrintFigure, type PtBox }
   from '../../src/lib/export/printFigure';
 import { prepareSvg } from '../../src/lib/export/figure';
 import { FIGURE_FONT_STACK } from '../../src/lib/export/figureFont';
@@ -17,19 +17,44 @@ function tfModel(over: Partial<PlotModel> = {}): PlotModel {
       { x, y: coh, color: '#dc2626', opacity: 0.75, width: 1, dashed: true, yAxis: 'right', xMonotonic: true },
     ],
     xLabel: 'Frequency (Hz)', yLabel: '|H| (V/V, dB)', y2Label: 'coherence γ²',
-    xRange: [0, 500], yRange: [-72, 6], y2Range: [0, 1],
+    xRange: [0, 500], yRange: [-72, 6], y2Range: [0, 1], xQuantity: 'freq',
     ...over,
   };
 }
 
-/** A phase pane for a Bode figure: the same x, a phase line, no right axis. */
+/** A phase pane for a Bode figure: the same x, a phase line on the degree ladder, no right axis. */
 function phaseModel(): PlotModel {
   const x = Array.from({ length: 501 }, (_, i) => i);
   return {
     lines: [{ x, y: x.map((f) => 150 * Math.sin(f / 50)), color: '#dc2626', opacity: 1, width: 1.5, dashed: false, yAxis: 'left', xMonotonic: true }],
     xLabel: 'Frequency (Hz)', yLabel: 'Phase (deg)', xRange: [0, 500], yRange: [-180, 180],
+    xQuantity: 'freq', yQuantity: 'phase',
   };
 }
+
+/** One line over 0–24000 Hz on a frequency axis (the engine prints it in kHz). */
+const freqX = Array.from({ length: 2401 }, (_, i) => i * 10);
+const linModel0to24k: PlotModel = {
+  lines: [{ x: freqX, y: freqX.map((f) => -40 + 10 * Math.sin(f / 900)), color: '#2563eb', opacity: 1, width: 1.5,
+    dashed: false, yAxis: 'left', xMonotonic: true }],
+  xLabel: 'Frequency (Hz)', yLabel: '|H| (dB)', xRange: [0, 24000], yRange: null, xQuantity: 'freq',
+};
+/** The same line on a log axis from 1 kHz. */
+const logModel1kTo24k: PlotModel = { ...linModel0to24k, xScale: 'log', xRange: [1000, 24000] };
+/** A sonogram's axes: no lines, its heat image drawn as the pane image. */
+const sonoAxes: PlotModel = {
+  lines: [], xLabel: 'Time (s)', yLabel: 'Frequency (Hz)', xRange: [0, 2], yRange: [0, 24000],
+  xQuantity: 'time', yQuantity: 'freq',
+};
+
+/** The x tick numbers: tick texts horizontally over the last pane's frame (y ticks sit left of it, y2 ticks right). */
+function xTickBoxes(f: PrintFigure): PtBox[] {
+  const fr = f.frames[f.frames.length - 1];
+  return f.texts.filter((t) => t.role === 'tick' && t.box.x + t.box.w > fr.x && t.box.x < fr.x + fr.w).map((t) => t.box);
+}
+
+/** Two boxes overlap. */
+const overlaps = (a: PtBox, b: PtBox) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 
 /** Every drawn text's box lies on the canvas. */
 function inside(f: PrintFigure): void {
@@ -46,7 +71,8 @@ describe('printFigureSvg, one pane', () => {
     expect(FIGURE_ASPECTS).toEqual({ default: 16 / 9, bode: 4 / 3, nyquist: 1 });
     expect(PRINT_TYPE).toEqual({ labelPt: 10, tickPt: 9, legendPt: 9 });
     expect(UNITS_PER_PT).toBe(4);
-    expect(printTick(-60, 78)).toBe('−60');
+    expect(printTick('-60')).toBe('−60');
+    expect(printTick('1.0e-7')).toBe('1.0e−7');
   });
   it('a default figure is 160 mm wide at 16:9 and not grown', () => {
     const f = printFigureSvg({ panes: [{ model: tfModel() }], kind: 'default', widthMm: 160 });
@@ -102,6 +128,78 @@ describe('printFigureSvg, one pane', () => {
     expect(f.texts.filter((t) => t.role === 'tick').map((t) => t.text)).toEqual(expect.arrayContaining(['1', '10', '100', '1000']));
     inside(f);
   });
+  it('x numbers never overlap and stay inside the canvas from 40 to 300 mm', () => {
+    for (const widthMm of [40, 60, 90, 140, 160, 190, 300]) for (const model of [linModel0to24k, logModel1kTo24k]) {
+      const f = printFigureSvg({ panes: [{ model }], kind: 'default', widthMm, legend: null });
+      const xs = xTickBoxes(f).sort((a, b) => a.x - b.x);
+      expect(xs.length, `${widthMm} mm`).toBeGreaterThan(1);
+      for (let i = 1; i < xs.length; i++) expect(xs[i - 1].x + xs[i - 1].w).toBeLessThanOrEqual(xs[i].x);
+      for (const t of f.texts) { expect(t.box.x).toBeGreaterThanOrEqual(0); expect(t.box.x + t.box.w).toBeLessThanOrEqual(f.widthPt); }
+    }
+  });
+  it('prints Frequency (kHz) with kHz numbers', () => {
+    const f = printFigureSvg({ panes: [{ model: linModel0to24k }], kind: 'default', widthMm: 160, legend: null });
+    expect(f.texts.some((t) => t.text === 'Frequency (kHz)')).toBe(true);
+    expect(f.texts.filter((t) => t.role === 'tick').map((t) => t.text)).toEqual(expect.arrayContaining(['0', '5', '10', '20']));
+  });
+  it('a frame on the edge of fitting one more number still lays out inside its canvas', () => {
+    // At these widths one more x number at the frame's end needs a wider
+    // margin, which then leaves no room for it: the layout never settles.
+    const t = Array.from({ length: 2001 }, (_, i) => i * 0.0005);
+    const timeModel: PlotModel = {
+      lines: [{ x: t, y: t.map((v) => 0.0012 * Math.sin(v * 3000)), color: '#2563eb', opacity: 1, width: 1.5, dashed: false,
+        yAxis: 'left', xMonotonic: true }],
+      xLabel: 'Time (s)', yLabel: 'Amplitude (V)', xRange: [0, 0.05], yRange: null, xQuantity: 'time',
+    };
+    const n = Array.from({ length: 501 }, (_, i) => i);
+    const nyquist: PlotModel = {
+      lines: [{ x: n.map((i) => 0.003 * Math.cos(i / 50)), y: n.map((i) => 0.002 * Math.sin(i / 50)), color: '#2563eb',
+        opacity: 1, width: 1.5, dashed: false, yAxis: 'left' }],
+      xLabel: 'Real (m/N)', yLabel: 'Imag (m/N)', xRange: null, yRange: null, squareAspect: true,
+    };
+    for (const f of [
+      printFigureSvg({ panes: [{ model: timeModel }], kind: 'default', widthMm: 68 }),
+      printFigureSvg({ panes: [{ model: nyquist }], kind: 'nyquist', widthMm: 135 }),
+    ]) {
+      inside(f);
+      const xs = xTickBoxes(f).sort((a, b) => a.x - b.x);
+      for (let i = 1; i < xs.length; i++) expect(xs[i - 1].x + xs[i - 1].w).toBeLessThanOrEqual(xs[i].x);
+    }
+  });
+  it('a wider figure prints more x numbers', () => {
+    const n = (widthMm: number) =>
+      xTickBoxes(printFigureSvg({ panes: [{ model: linModel0to24k }], kind: 'default', widthMm, legend: null })).length;
+    expect(n(300)).toBeGreaterThan(n(60));
+  });
+  it('a finer grid prints lighter minor lines; none under an image', () => {
+    const f = printFigureSvg({ panes: [{ model: { ...linModel0to24k, grid: 1 } }], kind: 'default', widthMm: 160, legend: null });
+    expect(f.svg).toMatch(/class="grid minor"[^>]*stroke="#eceef1"/);
+    expect(f.svg).toMatch(/class="grid minor"[^>]*stroke-width="1\.2"/);       // 0.3 pt
+    expect(f.svg).toMatch(/class="grid"[^>]*stroke="#dfe2e7" stroke-width="1\.6"/); // labelled: 0.4 pt
+    expect(printFigureSvg({ panes: [{ model: linModel0to24k }], kind: 'default', widthMm: 160 }).svg).not.toContain('grid minor');
+    const s = printFigureSvg({ panes: [{ model: { ...sonoAxes, grid: 1 }, image: 'data:image/png;base64,AA==' }], kind: 'default', widthMm: 160, legend: null });
+    expect(s.svg).not.toContain('class="grid');
+  });
+  it('a y2 number at a corner gives way to the x number there', () => {
+    // A coherence axis puts its '0' on the bottom-right corner, where a log
+    // axis puts its last decade and a linear one its last round number.
+    for (const widthMm of [90, 140, 160, 190]) {
+      // At 90 mm the linear axis steps by 200, so 400 is its last number.
+      const lin = widthMm === 90 ? '400' : '500';
+      for (const [over, last] of [[{ xScale: 'log', xRange: [1, 1000] }, '1000'], [{}, lin]] as const) {
+        const f = printFigureSvg({ panes: [{ model: tfModel(over as Partial<PlotModel>) }], kind: 'default', widthMm });
+        const fr = f.frames[0];
+        const xs = f.texts.filter((t) => t.role === 'tick' && t.box.x + t.box.w > fr.x && t.box.x < fr.x + fr.w);
+        const ys = f.texts.filter((t) => t.role === 'tick' && !xs.includes(t));
+        for (const a of xs) for (const b of ys) expect(overlaps(a.box, b.box), `${widthMm} mm ${a.text}/${b.text}`).toBe(false);
+        expect(xs.map((t) => t.text)).toContain(last);
+        // The y2 '0' gives way only when the last x number is on the corner.
+        const y2 = ys.filter((t) => t.box.x >= fr.x + fr.w).map((t) => t.text);
+        expect(y2).toContain('1');
+        expect(y2.includes('0')).toBe(last === '400');
+      }
+    }
+  });
   it('line weights and dashes are scaled for print', () => {
     const f = printFigureSvg({ panes: [{ model: tfModel() }], kind: 'default', widthMm: 160 });
     expect(f.svg).toMatch(/<path[^>]*stroke="#dc2626"[^>]*stroke-width="4"/);            // 1.5 px → 1 pt → 4 units
@@ -127,9 +225,10 @@ describe('printFigureSvg, one pane', () => {
     expect(f.frames).toHaveLength(1);
   });
   it('dark and transparent restyle every print chrome hex and keep data colours', () => {
-    const f = printFigureSvg({ panes: [{ model: tfModel() }], kind: 'default', widthMm: 160 });
+    const f = printFigureSvg({ panes: [{ model: tfModel({ grid: 1 }) }], kind: 'default', widthMm: 160 });
+    expect(f.svg).toContain('class="grid minor"');
     const dark = prepareSvg(f.svg, 'dark');
-    for (const hex of [PRINT_CHROME.ink, PRINT_CHROME.frame, PRINT_CHROME.grid])
+    for (const hex of [PRINT_CHROME.ink, PRINT_CHROME.frame, PRINT_CHROME.grid, PRINT_CHROME.gridMinor])
       expect(dark).not.toMatch(new RegExp(`data-role="(axis|plot-bg)"[^>]*"${hex}"`, 'i'));
     expect(dark).toContain('stroke="#dc2626"');
     expect(prepareSvg(f.svg, 'transparent')).toMatch(/data-role="plot-bg"[^>]*fill="none"/);
@@ -160,6 +259,31 @@ describe('printFigureSvg, Bode', () => {
     for (const t of xTicks) expect(t.box.y).toBeGreaterThan(f.frames[1].y + f.frames[1].h);
     expect((f.svg.match(/class="grid"/g) ?? []).length).toBeGreaterThan(12);
     inside(f);
+  });
+  it('Bode x numbers never overlap at 90 mm', () => {
+    for (const over of [{}, { xRange: [0, 24000] as [number, number] }, { xScale: 'log' as const, xRange: [10, 1000] as [number, number] }]) {
+      const f = printFigureSvg({ panes: [{ model: tfModel(over) }, { model: { ...phaseModel(), ...over } }], kind: 'bode', widthMm: 90 });
+      const xs = xTickBoxes(f).sort((a, b) => a.x - b.x);
+      expect(xs.length).toBeGreaterThan(1);
+      for (let i = 1; i < xs.length; i++) expect(xs[i - 1].x + xs[i - 1].w).toBeLessThanOrEqual(xs[i].x);
+      inside(f);
+    }
+  });
+  it("the phase pane's −180 gives way to the first x decade at the corner", () => {
+    for (const widthMm of [90, 140, 160, 190]) {
+      const over = { xScale: 'log' as const, xRange: [10, 1000] as [number, number] };
+      const f = printFigureSvg({ panes: [{ model: tfModel(over) }, { model: { ...phaseModel(), ...over } }], kind: 'bode', widthMm });
+      const fr = f.frames[1];
+      const xs = f.texts.filter((t) => t.role === 'tick' && t.box.x + t.box.w > fr.x && t.box.x < fr.x + fr.w);
+      const ys = f.texts.filter((t) => t.role === 'tick' && !xs.includes(t));
+      for (const a of xs) for (const b of ys) expect(overlaps(a.box, b.box), `${widthMm} mm ${a.text}/${b.text}`).toBe(false);
+      expect(xs.map((t) => t.text)).toContain('10');
+      const phase = ys.filter((t) => t.box.y > f.frames[0].y + f.frames[0].h).map((t) => t.text);
+      expect(phase).toContain('180'); expect(phase).not.toContain('−180');
+      // The top pane prints no x numbers, so its coherence '0' stays on its corner.
+      const top = f.frames[0];
+      expect(ys.filter((t) => t.box.x >= top.x + top.w).map((t) => t.text)).toContain('0');
+    }
   });
   it('clip ids are distinct per pane, and a pane count that does not match the kind throws', () => {
     const f = printFigureSvg({ panes: [{ model: tfModel() }, { model: phaseModel() }], kind: 'bode', widthMm: 160 });
