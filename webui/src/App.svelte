@@ -1344,6 +1344,15 @@
   const nyquistRange = $derived($currentSlice.nyquistRange);
   const phaseRange = $derived($currentSlice.phaseRange);
   const coherenceAuto = $derived($currentSlice.coherenceAuto);
+  // The view's grid level (−1 coarse … 2 finest). Its own `$derived`, like the
+  // fields above, so the plot models below rebuild only when the LEVEL
+  // changes: `$currentSlice` is a fresh object on every slice patch (a legend
+  // drag patches it once per animation frame).
+  const grid = $derived($currentSlice.grid);
+  // The committed frequency window, for the same reason: the store is derived
+  // from every view slice and re-emits its (unchanged) array on any patch;
+  // `$derived` compares by reference, so an unchanged window stops here.
+  const committedFreq = $derived($sharedFreqRange);
 
   // Which axis toggles to surface in the toolbar (R3). x-log applies
   // where x IS frequency: the frequency view, and the tf view except
@@ -1370,10 +1379,10 @@
   const model = $derived<PlotModel>({
     ...buildPlotModel({
       view, sets: setArrays, visible, freqMode, weighting: freqWeighting, bands: freqBands, tfPlotType: plotType,
-      coherence, coherenceAuto, blaSigma, freqRange: $sharedFreqRange, range, xScale, yScale,
+      coherence, coherenceAuto, blaSigma, freqRange: committedFreq, range, xScale, yScale,
       nyquistRange,
     }),
-    grid: $currentSlice.grid,
+    grid,
   });
 
   /**
@@ -1387,10 +1396,10 @@
       ? {
           ...buildPlotModel({
             view, sets: setArrays, visible, tfPlotType: 'phase',
-            coherence: false, freqRange: $sharedFreqRange,
+            coherence: false, freqRange: committedFreq,
             range: { x: range.x, y: phaseRange.y }, xScale,
           }),
-          grid: $currentSlice.grid,
+          grid,
         }
       : model,
   );
@@ -1434,7 +1443,7 @@
   );
   /** The band the strip highlights: the committed window, or the full extent. */
   const brushBand = $derived<[number, number] | undefined>(
-    freqExtent ? ($sharedFreqRange ?? freqExtent) : undefined,
+    freqExtent ? (committedFreq ?? freqExtent) : undefined,
   );
 
   const freqScopeStore = viewState.freqScope;
@@ -1723,7 +1732,7 @@
     xRange: sonoWindow ? sonoWindow.x : null,
     yRange: sonoWindow ? sonoWindow.y : null,
     yLogAxis: sonoLogY,
-    grid: $currentSlice.grid,
+    grid,
   });
 
 </script>
