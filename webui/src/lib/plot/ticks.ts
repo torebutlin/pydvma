@@ -124,11 +124,22 @@ function tickValues(lo: number, hi: number, step: number): number[] {
   return out;
 }
 
+/**
+ * `v` printed with `decimals` places, trailing zeros stripped. `toFixed`
+ * accepts at most 100 places (it throws past that), so the count is clamped
+ * there; a value that would need more is far below 1e-6 and prints in the
+ * exponent form `String` gives it (`2e-101`), to the 12 significant figures
+ * `tickValues` keeps.
+ */
+function fixedText(v: number, decimals: number): string {
+  if (decimals > 100) return String(+v.toPrecision(12));
+  return String(+v.toFixed(Math.min(100, Math.max(0, decimals))));
+}
+
 function tickText(v: number, step: number, plainExp: boolean): string {
   if (plainExp) return v === 0 ? '0' : v.toExponential(1);
   if (v === 0) return '0';
-  const d = Math.max(0, -Math.floor(Math.log10(step) + 1e-9));
-  return String(+v.toFixed(d));
+  return fixedText(v, -Math.floor(Math.log10(step) + 1e-9));
 }
 
 /** Linear tick choice entirely in display units (no unit logic). */
@@ -213,10 +224,12 @@ const mant = (m: number, e: number) => Number(`${m}e${e}`);
 /**
  * Ticks for a log axis spanning at least one decade (top / bottom >= 10).
  * Decades are labelled first, thinned to every k-th for the smallest k that
- * fits; level -1 stops there. Levels 0 and up then add 5 and 2 (and at 1 and 2
- * also 3, 4, 6, 7, 8, 9) times 10^n greedily, each only if it fits every label
- * already kept. Minor lines are 2-9 x 10^n (2 and 5 when those are too close,
- * none when 2 and 5 are), plus 1.5-4.5 x 10^n at level 2.
+ * fits; a decade left unlabelled by that thinning keeps a minor line at every
+ * level (unless decades are closer than the minor floor). Level -1 stops
+ * there. Levels 0 and up then add 5 and 2 (and at 1 and 2 also 3, 4, 6, 7, 8,
+ * 9) times 10^n greedily, each only if it fits every label already kept.
+ * Their minor lines are 2-9 x 10^n (2 and 5 when those are too close, none
+ * when 2 and 5 are), plus 1.5-4.5 x 10^n at level 2.
  */
 function chooseLog(spec: AxisSpec) {
   const [lo, hi] = spec.domain;
@@ -225,8 +238,7 @@ function chooseLog(spec: AxisSpec) {
   const unit = kHz ? 1000 : 1;
   const text = (v: number) => {
     const d = v / unit;
-    const dec = Math.max(0, -Math.floor(Math.log10(d) + 1e-9));
-    return String(+d.toFixed(dec));
+    return fixedText(d, -Math.floor(Math.log10(d) + 1e-9));
   };
   const inside = (v: number) => v >= lo * (1 - 1e-9) && v <= hi * (1 + 1e-9);
   const llo = Math.log10(lo), decades = Math.log10(hi) - llo;
@@ -246,7 +258,11 @@ function chooseLog(spec: AxisSpec) {
     if (k === decs.length + 1) kept = decs.slice(0, 1);
   }
   kept = kept.map(({ v, text: t }) => ({ v, text: t }));
-  if (level === -1) return { major: kept, minor: [] as number[], unit: kHz };
+  const floor = TICK_EM.minorMin * em;
+  // A decade whose label was thinned away keeps its grid line, at every level,
+  // when decades are not closer than the minor floor.
+  const decadeLines = decadeLen >= floor ? decs.filter((d) => !kept.some((k) => k.v === d.v)).map((d) => d.v) : [];
+  if (level === -1) return { major: kept, minor: decadeLines, unit: kHz };
 
   for (const m of LOG_LABEL_MANTISSAS[level]) {
     for (let e = Math.floor(llo); e <= Math.floor(Math.log10(hi)); e++) {
@@ -258,12 +274,11 @@ function chooseLog(spec: AxisSpec) {
   }
   kept.sort((a, b) => a.v - b.v);
 
-  const floor = TICK_EM.minorMin * em;
   const mantissas = 0.0458 * decadeLen >= floor ? [2, 3, 4, 5, 6, 7, 8, 9]
     : 0.301 * decadeLen >= floor ? [2, 5] : [];
   const extras = level === 2 && 0.0458 * decadeLen >= floor ? [1.5, 2.5, 3.5, 4.5] : [];
   const labelled = (v: number) => kept.some((k) => Math.abs(k.v - v) <= k.v * 1e-9);
-  const minor: number[] = [];
+  const minor: number[] = decadeLines.filter((v) => !labelled(v));
   for (let e = Math.floor(llo); e <= Math.floor(Math.log10(hi)); e++) {
     for (const m of [...mantissas, ...extras]) {
       const v = mant(m, e);
@@ -276,15 +291,18 @@ function chooseLog(spec: AxisSpec) {
 
 /**
  * Choose the ticks for one axis: major labelled ticks (1-2-5 steps, or the
- * degree ladder for phase), unlabelled minor lines at levels 1 and 2, and the
- * printed unit. A non-finite domain (or a span that overflows) gives a bare
- * axis, `{ major: [], minor: [] }`. Labels never overlap; at least one always survives. Spacing
- * follows `LEVEL_SPACING` and `TICK_EM` in em of `spec.fontSize`. A log axis
- * spanning at least one decade labels decades, 1-2-5 and, at finer levels,
- * 1-9 times 10^n, with grid lines every 2-9 times 10^n (see `chooseLog`);
- * a log window under one decade uses the linear rule on log positions. A log
- * spec with a non-positive bottom is treated as linear. Frequency axes whose
- * top reaches 10000 print in kHz on log axes too.
+ * degree ladder for phase), unlabelled minor lines and the printed unit.
+ * Linear axes have minor lines at levels 1 and 2; log axes of a decade or
+ * more have them from level 0 (2-9 x 10^n) and keep a line at every decade
+ * whose label was thinned away, at every level. A non-finite domain (or a
+ * span that overflows) gives a bare axis, `{ major: [], minor: [] }`. Labels
+ * never overlap; at least one always survives. Spacing follows
+ * `LEVEL_SPACING` and `TICK_EM` in em of `spec.fontSize`. A log axis spanning
+ * at least one decade labels decades, 1-2-5 and, at finer levels, 1-9 times
+ * 10^n (see `chooseLog`); a log window under one decade uses the linear rule
+ * on log positions. A log spec with a non-positive bottom is treated as
+ * linear. Frequency axes whose top reaches 10000 print in kHz on log axes
+ * too.
  */
 export function axisTicks(input: AxisSpec): AxisTicks {
   const [lo, hi] = input.domain;

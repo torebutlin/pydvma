@@ -202,6 +202,55 @@ describe('axisTicks log', () => {
   });
 });
 
+describe('axisTicks extreme values', () => {
+  test('tick text below 1e-100 never throws', () => {
+    const cases: AxisSpec[] = [
+      spec({ domain: [0, 1e-103], quantity: 'time' }),
+      spec({ domain: [0, 1e-120], quantity: 'time', orient: 'y' }),
+      spec({ domain: [1e-101, 3e-101], quantity: 'time', level: 2 }),
+      spec({ domain: [1e-110, 1e-100], log: true, quantity: 'freq' }),
+      spec({ domain: [1e-105, 1], log: true, level: 2 }),
+      spec({ domain: [1e-200, 1e-150], log: true, orient: 'y', level: -1 }),
+      spec({ domain: [2e-105, 5e-105], log: true }),
+    ];
+    for (const c of cases) {
+      const id = JSON.stringify(c.domain) + ' ' + c.quantity + ' ' + c.log;
+      let t: AxisTicks | undefined;
+      expect(() => { t = axisTicks(c); }, id).not.toThrow();
+      expect(t!.major.length, id).toBeGreaterThanOrEqual(1);
+      expect(t!.major.every((m) => m.text.length > 0 && !m.text.includes('NaN')), id).toBe(true);
+    }
+    // A decade label far below 1e-100 still names its decade.
+    const d = axisTicks(spec({ domain: [1e-110, 1e-100], log: true, length: 2000 }));
+    expect(d.major.map((m) => m.text)).toContain('1e-105');
+  });
+});
+
+describe('axisTicks thinned decades', () => {
+  test('every decade in the domain is a label or a grid line, at every level', () => {
+    const cases: AxisSpec[] = [
+      spec({ domain: [1e-5, 1e3], log: true, length: 300 }),
+      spec({ domain: [1, 1000], log: true, length: 84 }),
+      spec({ domain: [1e-3, 1e6], log: true, length: 100, orient: 'y' }),
+    ];
+    for (const c of cases) for (const level of GRID_LEVELS) {
+      const s = { ...c, level };
+      const t = axisTicks(s);
+      const id = JSON.stringify(s.domain) + ' ' + s.length + ' ' + level;
+      const lines = [...t.major.map((m) => m.v), ...t.minor];
+      for (let e = Math.ceil(Math.log10(s.domain[0])); e <= Math.floor(Math.log10(s.domain[1])); e++) {
+        const dec = Number(`1e${e}`);
+        expect(lines.some((v) => Math.abs(v - dec) <= dec * 1e-9), id + ' 1e' + e).toBe(true);
+      }
+      // The labels really were thinned (else this test proves nothing).
+      if (level === 0) expect(t.major.filter((m) => /^(1|10*|0\.0*1)$/.test(m.text)).length, id)
+        .toBeLessThan(Math.floor(Math.log10(s.domain[1])) - Math.ceil(Math.log10(s.domain[0])) + 1);
+      for (let j = 1; j < t.minor.length; j++) expect(t.minor[j], id).toBeGreaterThan(t.minor[j - 1]);
+      expect(t.minor.some((v) => t.major.some((m) => m.v === v)), id).toBe(false);
+    }
+  });
+});
+
 describe('axisTicks non-finite domains', () => {
   test('a non-finite or overflowing domain gives a bare axis promptly', () => {
     for (const domain of [[0, Infinity], [-Infinity, 0], [NaN, 1], [-Number.MAX_VALUE, Number.MAX_VALUE]] as const) {
