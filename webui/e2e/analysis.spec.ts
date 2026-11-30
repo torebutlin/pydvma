@@ -122,11 +122,35 @@ function pngPixelDiffFrac(page: Page, a: Buffer, b: Buffer): Promise<number> {
 }
 
 /**
+ * Asserts the y-axis labels sit at LOG positions: every positive numeric label
+ * is read with its pixel centre, and for each consecutive pair the pixel gap
+ * per decade (gap / log10 ratio) must agree with the first pair's within 2 %.
+ * A linear axis cannot satisfy this for labels like 5, 10, 20, 50.
+ */
+async function expectYLabelsLogPositioned(page: Page): Promise<void> {
+  const labels = await page.evaluate(() => Array.from(
+    document.querySelectorAll('[data-testid="plot-svg"] text.tick[text-anchor="end"]'))
+    .map((t) => {
+      const r = t.getBoundingClientRect();
+      return { v: Number((t.textContent ?? '').trim()), y: r.top + r.height / 2 };
+    })
+    .filter((l) => Number.isFinite(l.v) && l.v > 0)
+    .sort((a, b) => a.v - b.v));
+  expect(labels.length).toBeGreaterThanOrEqual(3);
+  const perDecade = labels.slice(1).map((l, i) =>
+    (labels[i].y - l.y) / Math.log10(l.v / labels[i].v));
+  for (const d of perDecade) {
+    expect(d).toBeGreaterThan(0);
+    expect(Math.abs(d / perDecade[0] - 1)).toBeLessThan(0.02);
+  }
+}
+
+/**
  * The numeric y-axis tick VALUES of the (single) plot on screen. Y ticks are the
  * `text.tick` elements anchored to the END (right-aligned, left of the data
  * rect); x ticks are middle-anchored, so this selector picks the y axis only.
- * Used to assert log-frequency ticks land on DECADES when the sono y-scale is
- * log (consecutive values in a ~10 ratio).
+ * Used to compare the linear and log tick sets (see also
+ * `expectYLabelsLogPositioned` for the log-position proof).
  */
 function sonoYTickValues(page: Page): Promise<number[]> {
   return page.evaluate(() => Array.from(
@@ -390,16 +414,9 @@ test.describe('@engine', () => {
     expect(await sonoVisibleColourFrac(page)).toBeGreaterThan(0.3);
     const logYTicks = await sonoYTickValues(page);
     expect(logYTicks.length).toBeGreaterThanOrEqual(2);
-    // Log labels are 1, 2, 5 x 10^n (the log-spacing proof), and
+    // The labels sit at log positions (constant pixels per decade), and
     // the tick set differs from the linear one.
-    for (let i = 1; i < logYTicks.length; i++) {
-      expect(logYTicks[i]).toBeGreaterThan(logYTicks[i - 1]);
-    }
-    // Every label is 1, 2 or 5 x 10^n (log-spacing: not the linear axis's steps).
-    for (const v of logYTicks) {
-      const lead = Math.round(v / Math.pow(10, Math.floor(Math.log10(v))));
-      expect([1, 2, 5]).toContain(lead);
-    }
+    await expectYLabelsLogPositioned(page);
     expect(logYTicks).not.toEqual(linYTicks);
 
     // Toggle the heat COLOUR to linear (over the same 0→peak range): a distinct
@@ -745,14 +762,7 @@ test.describe('@engine', () => {
     expect(await sonoVisibleColourFrac(page)).toBeGreaterThan(0.3);
     const logYTicks = await sonoYTickValues(page);
     expect(logYTicks.length).toBeGreaterThanOrEqual(2);
-    for (let i = 1; i < logYTicks.length; i++) {
-      expect(logYTicks[i]).toBeGreaterThan(logYTicks[i - 1]);
-    }
-    // Every label is 1, 2 or 5 x 10^n (log-spacing: not the linear axis's steps).
-    for (const v of logYTicks) {
-      const lead = Math.round(v / Math.pow(10, Math.floor(Math.log10(v))));
-      expect([1, 2, 5]).toContain(lead);
-    }
+    await expectYLabelsLogPositioned(page);
   });
 
   /**
