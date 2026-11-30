@@ -8,8 +8,11 @@
  * and the print renderer (9 pt) make the same decisions, each at its own size
  * and with its own measurer. Pure functions: no DOM, no Svelte.
  *
- * This module implements linear axes (a log spec currently falls through to
- * the linear rule). Unit-tested in `tests/plot/ticks.test.ts`.
+ * Linear axes use 1-2-5 steps (see `chooseLinear`). Log axes spanning at least
+ * one decade label decades first, then add 5, 2, 3, 4, 6, 7, 8, 9 x 10^n
+ * greedily where they fit, and grid every 2-9 x 10^n; a log window under one
+ * decade uses the linear rule with positions measured on the log scale.
+ * Unit-tested in `tests/plot/ticks.test.ts`.
  */
 
 /** Grid level: -1 coarser, 0 auto, 1 finer (adds minor lines), 2 finest. */
@@ -135,18 +138,25 @@ function chooseLinear(spec: AxisSpec, lo: number, hi: number, allowUnit: boolean
   const steps = ladder(span, phase);
   const label = (vals: number[], step: number) => vals.map((v) => ({ v, text: tickText(v, step, plainExp) }));
   const px = (step: number) => (step / span) * length;
+  // On a log axis the window is under one decade (see axisTicks): equal steps
+  // in value are uneven on the page, so gaps are measured between positions.
+  const llo = spec.log ? Math.log10(lo) : 0, lspan = spec.log ? Math.log10(hi) - llo : 1;
+  const pos = (v: number) => (spec.log ? ((Math.log10(v) - llo) / lspan) * length : ((v - lo) / span) * length);
+  const gapsOf = (vals: number[], step: number) =>
+    spec.log ? vals.slice(1).map((v, j) => pos(v) - pos(vals[j])) : vals.slice(1).map(() => px(step));
 
   let chosen = -1;
   let major: Array<{ v: number; text: string }> = [];
   for (let i = 0; i < steps.length; i++) {
     const step = steps[i];
-    const d = px(step);
-    if (d < target) continue;
+    if (!spec.log && px(step) < target) continue;
     const vals = tickValues(lo, hi, step);
     if (vals.length < 2) continue;
+    const gaps = gapsOf(vals, step);
+    if (gaps.some((g) => g < target)) continue;
     const m = label(vals, step);
     let ok = true;
-    for (let j = 1; j < m.length && ok; j++) ok = d >= fitDist(m[j - 1].text, m[j].text);
+    for (let j = 1; j < m.length && ok; j++) ok = gaps[j - 1] >= fitDist(m[j - 1].text, m[j].text);
     if (ok) { chosen = i; major = m; break; }
   }
   let thinned = false;
@@ -159,7 +169,7 @@ function chooseLinear(spec: AxisSpec, lo: number, hi: number, allowUnit: boolean
       const kept: typeof m = [];
       for (const t of m) {
         const last = kept[kept.length - 1];
-        if (!last || (t.v - last.v) / span * length >= fitDist(last.text, t.text)) kept.push(t);
+        if (!last || (spec.log ? pos(t.v) - pos(last.v) : (t.v - last.v) / span * length) >= fitDist(last.text, t.text)) kept.push(t);
         else thinned = true;
       }
       major = kept.length ? kept : m.slice(0, 1);
@@ -169,12 +179,16 @@ function chooseLinear(spec: AxisSpec, lo: number, hi: number, allowUnit: boolean
   const step = steps[chosen];
   let minor: number[] = [];
   if ((level === 1 || level === 2) && !thinned && step !== undefined) {
-    let div = divisorFor(step, phase);
-    if (px(step / div) < TICK_EM.minorMin * em) div = 2;
-    if (px(step / div) >= TICK_EM.minorMin * em) {
+    const minorFits = (div: number) => {
       const ms = step / div;
+      const all = tickValues(lo, hi, ms);
+      return { ms, all, ok: (spec.log ? Math.min(...gapsOf(all, ms)) : px(ms)) >= TICK_EM.minorMin * em };
+    };
+    let tryDiv = minorFits(divisorFor(step, phase));
+    if (!tryDiv.ok) tryDiv = minorFits(2);
+    if (tryDiv.ok) {
       const majors = new Set(major.map((m) => m.v));
-      minor = tickValues(lo, hi, ms).filter((v) => !majors.has(v));
+      minor = tryDiv.all.filter((v) => !majors.has(v));
     }
   }
   return { major, minor, step };
@@ -182,18 +196,97 @@ function chooseLinear(spec: AxisSpec, lo: number, hi: number, allowUnit: boolean
 
 const clean = (x: number) => +x.toPrecision(12);
 
+/** Mantissa order in which the finer levels try to add labels. */
+const LOG_LABEL_MANTISSAS: Record<GridLevel, number[]> = { [-1]: [], 0: [5, 2], 1: [5, 2, 3, 4, 6, 7, 8, 9], 2: [5, 2, 3, 4, 6, 7, 8, 9] };
+
+/** Exact m x 10^e (the literal parses to the nearest double, unlike m * 10 ** e). */
+const mant = (m: number, e: number) => Number(`${m}e${e}`);
+
+/**
+ * Ticks for a log axis spanning at least one decade (top / bottom >= 10).
+ * Decades are labelled first, thinned to every k-th for the smallest k that
+ * fits; level -1 stops there. Levels 0 and up then add 5 and 2 (and at 1 and 2
+ * also 3, 4, 6, 7, 8, 9) times 10^n greedily, each only if it fits every label
+ * already kept. Minor lines are 2-9 x 10^n (2 and 5 when those are too close,
+ * none when 2 and 5 are), plus 1.5-4.5 x 10^n at level 2.
+ */
+function chooseLog(spec: AxisSpec) {
+  const [lo, hi] = spec.domain;
+  const { length, orient, fontSize: em, measure, level } = spec;
+  const kHz = spec.quantity === 'freq' && hi >= 10000;
+  const unit = kHz ? 1000 : 1;
+  const text = (v: number) => {
+    const d = v / unit;
+    const dec = Math.max(0, -Math.floor(Math.log10(d) + 1e-9));
+    return String(+d.toFixed(dec));
+  };
+  const inside = (v: number) => v >= lo * (1 - 1e-9) && v <= hi * (1 + 1e-9);
+  const llo = Math.log10(lo), decades = Math.log10(hi) - llo;
+  const pos = (v: number) => ((Math.log10(v) - llo) / decades) * length;
+  const decadeLen = length / decades;
+  const fits = (a: { v: number; text: string }, b: { v: number; text: string }) =>
+    Math.abs(pos(a.v) - pos(b.v)) >=
+    (orient === 'x' ? (measure(a.text) + measure(b.text)) / 2 + TICK_EM.gapX * em : em + TICK_EM.gapY * em);
+
+  const eMin = Math.floor(llo) - 1, eMax = Math.ceil(Math.log10(hi)) + 1;
+  const decs: Array<{ v: number; text: string; e: number }> = [];
+  for (let e = eMin; e <= eMax; e++) if (inside(mant(1, e))) decs.push({ v: mant(1, e), text: text(mant(1, e)), e });
+  let kept: Array<{ v: number; text: string }> = decs;
+  for (let k = 1; k <= decs.length + 1; k++) {
+    const sel = decs.filter((d) => (((d.e % k) + k) % k) === 0);
+    if (sel.length && sel.every((d, j) => j === 0 || fits(sel[j - 1], d))) { kept = sel; break; }
+    if (k === decs.length + 1) kept = decs.slice(0, 1);
+  }
+  kept = kept.map(({ v, text: t }) => ({ v, text: t }));
+  if (level === -1) return { major: kept, minor: [] as number[], unit: kHz };
+
+  for (const m of LOG_LABEL_MANTISSAS[level]) {
+    for (let e = Math.floor(llo); e <= Math.floor(Math.log10(hi)); e++) {
+      const v = mant(m, e);
+      if (!inside(v)) continue;
+      const cand = { v, text: text(v) };
+      if (kept.every((k) => fits(k, cand))) kept.push(cand);
+    }
+  }
+  kept.sort((a, b) => a.v - b.v);
+
+  const floor = TICK_EM.minorMin * em;
+  const mantissas = 0.0458 * decadeLen >= floor ? [2, 3, 4, 5, 6, 7, 8, 9]
+    : 0.301 * decadeLen >= floor ? [2, 5] : [];
+  const extras = level === 2 && 0.0458 * decadeLen >= floor ? [1.5, 2.5, 3.5, 4.5] : [];
+  const labelled = (v: number) => kept.some((k) => Math.abs(k.v - v) <= k.v * 1e-9);
+  const minor: number[] = [];
+  for (let e = Math.floor(llo); e <= Math.floor(Math.log10(hi)); e++) {
+    for (const m of [...mantissas, ...extras]) {
+      const v = mant(m, e);
+      if (inside(v) && !labelled(v)) minor.push(v);
+    }
+  }
+  minor.sort((a, b) => a - b);
+  return { major: kept, minor, unit: kHz };
+}
+
 /**
  * Choose the ticks for one axis: major labelled ticks (1-2-5 steps, or the
  * degree ladder for phase), unlabelled minor lines at levels 1 and 2, and the
  * printed unit. A non-finite domain (or a span that overflows) gives a bare
  * axis, `{ major: [], minor: [] }`. Labels never overlap; at least one always survives. Spacing
- * follows `LEVEL_SPACING` and `TICK_EM` in em of `spec.fontSize`. Log axes
- * are not yet handled specially and use the linear rule.
+ * follows `LEVEL_SPACING` and `TICK_EM` in em of `spec.fontSize`. A log axis
+ * spanning at least one decade labels decades, 1-2-5 and, at finer levels,
+ * 1-9 times 10^n, with grid lines every 2-9 times 10^n (see `chooseLog`);
+ * a log window under one decade uses the linear rule on log positions. A log
+ * spec with a non-positive bottom is treated as linear. Frequency axes whose
+ * top reaches 10000 print in kHz on log axes too.
  */
-export function axisTicks(spec: AxisSpec): AxisTicks {
-  const [lo, hi] = spec.domain;
+export function axisTicks(input: AxisSpec): AxisTicks {
+  const [lo, hi] = input.domain;
   if (!(Number.isFinite(lo) && Number.isFinite(hi) && Number.isFinite(hi - lo))) return { major: [], minor: [] };
   if (!(hi > lo)) return { major: [{ v: lo, text: tickText(lo, 1, false) }], minor: [] };
+  const spec = input.log && !(lo > 0) ? { ...input, log: false } : input;
+  if (spec.log && hi / lo >= 10) {
+    const r = chooseLog(spec);
+    return { major: r.major, minor: r.minor, ...(r.unit ? { unit: 'kHz' as const } : {}) };
+  }
 
   if (spec.quantity === 'freq' && hi >= 10000) {
     const r = chooseLinear(spec, lo / 1000, hi / 1000, true);

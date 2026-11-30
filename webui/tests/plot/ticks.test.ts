@@ -12,7 +12,9 @@ const spec = (over: Partial<AxisSpec>): AxisSpec => ({
 /** True when any adjacent pair of major labels breaks the fit rule. */
 function overlaps(t: AxisTicks, s: AxisSpec): boolean {
   const [lo, hi] = s.domain;
-  const pos = (v: number) => ((v - lo) / (hi - lo)) * s.length;
+  const pos = s.log
+    ? (v: number) => ((Math.log10(v) - Math.log10(lo)) / (Math.log10(hi) - Math.log10(lo))) * s.length
+    : (v: number) => ((v - lo) / (hi - lo)) * s.length;
   for (let i = 1; i < t.major.length; i++) {
     const a = t.major[i - 1], b = t.major[i];
     const d = Math.abs(pos(b.v) - pos(a.v));
@@ -108,6 +110,75 @@ describe('axisTicks linear', () => {
       for (let j = 1; j < t.major.length; j++) expect(t.major[j].v).toBeGreaterThan(t.major[j - 1].v);
       // Overlap is judged in the printed unit: positions are unit-invariant, widths come from the text.
       expect(overlaps(t, s), JSON.stringify(s.domain) + ' ' + s.length).toBe(false);
+    }
+  });
+});
+
+describe('axisTicks log', () => {
+  const f = (over: Partial<AxisSpec>) => spec({ log: true, length: 1000, quantity: 'freq', ...over });
+  test('auto: 1–24 kHz on 1000 px labels 1, 2, 5, 10, 20 kHz, grid at 3–9', () => {
+    const t = axisTicks(f({ domain: [1000, 24000] }));
+    expect(t.unit).toBe('kHz');
+    expect(t.major.map((m) => m.text)).toEqual(['1','2','5','10','20']);
+    expect(t.minor).toEqual([3000, 4000, 6000, 7000, 8000, 9000]);
+  });
+  test('coarser: decades only, no lines between', () => {
+    const t = axisTicks(f({ domain: [1000, 24000], level: -1 }));
+    expect(t.major.map((m) => m.text)).toEqual(['1','10']);
+    expect(t.minor).toEqual([]);
+  });
+  test('finer: every 1–9 that fits', () => {
+    const wide = axisTicks(f({ domain: [1000, 24000], level: 1 }));
+    expect(wide.major.map((m) => m.text)).toEqual(['1','2','3','4','5','6','7','8','9','10','20']);
+    const s = f({ domain: [1000, 24000], length: 300, level: 1 });
+    const narrow = axisTicks(s);
+    expect(narrow.major.map((m) => m.text)).toEqual(expect.arrayContaining(['1','2','5','10','20']));
+    expect(narrow.major.map((m) => m.text)).not.toContain('9');
+    expect(overlaps(narrow, s)).toBe(false);
+  });
+  test('finest adds lines at 1.5–4.5', () => {
+    const t = axisTicks(f({ domain: [1000, 24000], level: 2 }));
+    expect(t.minor).toEqual(expect.arrayContaining([1500, 2500, 3500, 4500, 15000]));
+  });
+  test('three decades in kHz keep their own decimals', () => {
+    expect(axisTicks(f({ domain: [24, 24000] })).major.map((m) => m.text))
+      .toEqual(['0.05','0.1','0.2','0.5','1','2','5','10','20']);
+  });
+  test('a window under one decade uses linear steps, coarser too', () => {
+    expect(axisTicks(f({ domain: [1000, 3000] })).major.map((m) => m.v))
+      .toEqual([1000, 1200, 1400, 1600, 1800, 2000, 2200, 2400, 2600, 2800, 3000]);
+    expect(axisTicks(f({ domain: [2000, 15000] })).major.map((m) => m.text))
+      .toEqual(['2','4','6','8','10','12','14']);
+    expect(axisTicks(f({ domain: [1000, 3000], level: -1 })).major.length).toBeGreaterThanOrEqual(2);
+  });
+  test('five decades on a short y', () => {
+    const s = f({ domain: [0.24, 24000], length: 150, orient: 'y' });
+    const t = axisTicks(s);
+    expect(overlaps(t, s)).toBe(false);
+    expect(t.minor.length).toBeGreaterThan(0);
+    expect(t.minor.every((v) => [2, 5].includes(Math.round(v / 10 ** Math.floor(Math.log10(v)))))).toBe(true);
+  });
+  test('labels never overlap over random log axes', () => {
+    let seed = 987654321;
+    const rnd = () => ((seed = (seed * 1664525 + 1013904223) % 4294967296) / 4294967296);
+    const quantities = [undefined, 'freq', 'time'] as const;
+    for (let i = 0; i < 500; i++) {
+      const lo = 10 ** (-2 + rnd() * 6);
+      const ratio = 10 ** (Math.log10(1.5) + rnd() * (6 - Math.log10(1.5)));
+      const s = spec({
+        domain: [lo, lo * ratio], log: true, length: 40 + rnd() * 1460,
+        orient: rnd() < 0.5 ? 'x' : 'y',
+        level: GRID_LEVELS[Math.floor(rnd() * 4)],
+        quantity: quantities[Math.floor(rnd() * 3)],
+      });
+      const t = axisTicks(s);
+      const id = JSON.stringify(s.domain) + ' ' + s.length + ' ' + s.level;
+      expect(t.major.length, id).toBeGreaterThanOrEqual(1);
+      for (let j = 1; j < t.major.length; j++) expect(t.major[j].v, id).toBeGreaterThan(t.major[j - 1].v);
+      for (let j = 1; j < t.minor.length; j++) expect(t.minor[j], id).toBeGreaterThan(t.minor[j - 1]);
+      const majors = new Set(t.major.map((m) => m.v));
+      for (const v of t.minor) expect(majors.has(v), id).toBe(false);
+      expect(overlaps(t, s), id).toBe(false);
     }
   });
 });
