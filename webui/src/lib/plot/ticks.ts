@@ -185,12 +185,14 @@ const clean = (x: number) => +x.toPrecision(12);
 /**
  * Choose the ticks for one axis: major labelled ticks (1-2-5 steps, or the
  * degree ladder for phase), unlabelled minor lines at levels 1 and 2, and the
- * printed unit. Labels never overlap; at least one always survives. Spacing
+ * printed unit. A non-finite domain (or a span that overflows) gives a bare
+ * axis, `{ major: [], minor: [] }`. Labels never overlap; at least one always survives. Spacing
  * follows `LEVEL_SPACING` and `TICK_EM` in em of `spec.fontSize`. Log axes
  * are not yet handled specially and use the linear rule.
  */
 export function axisTicks(spec: AxisSpec): AxisTicks {
   const [lo, hi] = spec.domain;
+  if (!(Number.isFinite(lo) && Number.isFinite(hi) && Number.isFinite(hi - lo))) return { major: [], minor: [] };
   if (!(hi > lo)) return { major: [{ v: lo, text: tickText(lo, 1, false) }], minor: [] };
 
   if (spec.quantity === 'freq' && hi >= 10000) {

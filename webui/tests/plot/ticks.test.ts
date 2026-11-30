@@ -112,6 +112,18 @@ describe('axisTicks linear', () => {
   });
 });
 
+describe('axisTicks non-finite domains', () => {
+  test('a non-finite or overflowing domain gives a bare axis promptly', () => {
+    for (const domain of [[0, Infinity], [-Infinity, 0], [NaN, 1], [-Number.MAX_VALUE, Number.MAX_VALUE]] as const) {
+      for (const quantity of [undefined, 'phase'] as const) {
+        const t = axisTicks(spec({ domain, quantity }));
+        expect(t.major).toEqual([]);
+        expect(t.minor).toEqual([]);
+      }
+    }
+  });
+});
+
 describe('axisLabel', () => {
   test('swaps the unit only where it applies', () => {
     expect(axisLabel('Frequency (Hz)', 'kHz')).toBe('Frequency (kHz)');
