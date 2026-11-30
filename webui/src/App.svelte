@@ -1715,6 +1715,7 @@
   // `yScale`'s dB transform.
   const sonoAxisModel = $derived<PlotModel>({
     lines: [], xLabel: 'Time (s)', yLabel: 'Frequency (Hz)',
+    xQuantity: 'time', yQuantity: 'freq',
     xRange: sonoWindow ? sonoWindow.x : null,
     yRange: sonoWindow ? sonoWindow.y : null,
     yLogAxis: sonoLogY,

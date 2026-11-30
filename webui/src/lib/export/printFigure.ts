@@ -192,20 +192,28 @@ interface PaneText {
   y2Label: string;
 }
 
+/** `buildPlot`'s tick-layout options for print: the tick font, in units. */
+const PRINT_BUILD = {
+  fontSize: PRINT_TYPE.tickPt * UNITS_PER_PT,
+  measure: (t: string) => measureText(t, PRINT_TYPE.tickPt) * UNITS_PER_PT,
+};
+
 /**
- * Measure a pane's tick numbers and labels. `buildPlot`'s ticks and domains do
- * not depend on the drawing size, so a 1 × 1 build gives each x tick's
- * position as a fraction of the data rect's width.
+ * Measure a pane's tick numbers and labels. Ticks now depend on the drawing
+ * size, so the build runs at a PROVISIONAL data rect (`wPt` × `hPt`, pt: the
+ * canvas less a typical margin and the pane's share of the height), and each
+ * x tick's position is kept as a fraction of that width.
  */
-function measurePane(pane: PrintPane): PaneText {
-  const b = buildPlot(pane.model, 1, 1);
+function measurePane(pane: PrintPane, wPt: number, hPt: number): PaneText {
+  const side = pane.model.squareAspect ? Math.min(wPt, hPt) : 0;
+  const b = buildPlot(pane.model, (side || wPt) * UNITS_PER_PT, (side || hPt) * UNITS_PER_PT, PRINT_BUILD);
   const tickPt = PRINT_TYPE.tickPt;
   const spans = axisSpans(pane.model, b);
   const widest = (ticks: BuiltPlot['yTicks'], span: number) =>
     Math.max(0, ...ticks.map((t) => measureText(printTick(t.v, span), tickPt)));
   const hasY2 = b.y2Ticks.length > 0;
   return {
-    xTicks: b.xTicks.map((t) => ({ text: printTick(t.v, spans.x), frac: t.px })),
+    xTicks: b.xTicks.map((t) => ({ text: printTick(t.v, spans.x), frac: t.px / ((side || wPt) * UNITS_PER_PT) })),
     yTickW: widest(b.yTicks, spans.y),
     y2TickW: widest(b.y2Ticks, spans.y2),
     hasY2,
@@ -300,7 +308,7 @@ function layoutPane(pane: PrintPane, k: number, frame: PtBox, widthPt: number, x
   const { model } = pane;
   const { x: ox, y: oy, w: fw, h: fh } = frame;
   const wU = fw * UNITS_PER_PT, hU = fh * UNITS_PER_PT;
-  const built = buildPlot(model, wU, hU);
+  const built = buildPlot(model, wU, hU, PRINT_BUILD);
   const spans = axisSpans(model, built);
   const tick = PRINT_TYPE.tickPt, label = PRINT_TYPE.labelPt;
   const parts: string[] = [];
@@ -439,8 +447,9 @@ function markersSvg(line: PlotLine, pts: ReadonlyArray<readonly [number, number]
  * `grown` and `grownFor.labels` are true; the type never shrinks.
  *
  * A `squareAspect` (Nyquist) pane draws in a centred square. `buildPlot` runs
- * at the data rect's size in units, so the ticks and decimation match the
- * screen's logic. Data lines print at 2/3 pt per on-screen px, dashed
+ * at the data rect's size in units with the print tick font, so the ticks and
+ * decimation match the screen's logic (the margins are measured from a
+ * provisional data rect, see `measurePane`). Data lines print at 2/3 pt per on-screen px, dashed
  * 2.4/1.8 pt; frame 0.6 pt `#3f4652`; gridlines 0.4 pt `#dfe2e7` (none under
  * an image); text `#1d2027` in `FIGURE_FONT_STACK`; no tick marks. Markers
  * (`PlotLine.marker`) are 2.2 pt half-size: × stroked 0.7 pt, ○ radius 2.6 pt
@@ -470,7 +479,14 @@ export function printFigureSvg(input: PrintFigureInput): PrintFigure {
   const shares: readonly number[] = want === 2 ? BODE_SPLIT : [1];
   const W = input.widthMm * PT_PER_MM;
   const H0 = W / FIGURE_ASPECTS[input.kind];
-  const measured = input.panes.map(measurePane);
+  // Provisional data rect for the tick layout: the canvas less the edges, one
+  // label line and a typical y tick number; the height less the top and the
+  // bottom text lines and the gaps, by the pane's share.
+  const tickPt = PRINT_TYPE.tickPt, labelPt = PRINT_TYPE.labelPt;
+  const provW = W - 2 * EDGE_PT - labelPt - LABEL_PAD_PT - 3 * tickPt - TICK_PAD_PT;
+  const provH = H0 - 0.6 * tickPt - (TICK_PAD_PT + tickPt + LABEL_PAD_PT + labelPt + EDGE_PT)
+    - PANE_GAP_PT * (shares.length - 1);
+  const measured = input.panes.map((p, i) => measurePane(p, provW, provH * shares[i]));
   const m = figureMargins(measured, W);
 
   // The data height is what is left after the margins and the gaps, shared by

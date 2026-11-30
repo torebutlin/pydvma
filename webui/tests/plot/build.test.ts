@@ -111,7 +111,7 @@ test('xScale "log": ticks are decades and mapping is log10', () => {
   const width = 300;
   const b = buildPlot({
     lines: [{ x, y, color: '#000', opacity: 1, width: 1, dashed: false, yAxis: 'left', xMonotonic: true }],
-    xLabel: 'Frequency (Hz)', yLabel: '|H|', xScale: 'log', xRange: [1, 1000], yRange: [0, 2],
+    xLabel: 'Frequency (Hz)', yLabel: '|H|', xScale: 'log', xRange: [1, 1000], yRange: [0, 2], grid: -1,
   }, width, 300);
   // Decade ticks, and each decade is width/3 px apart (log 1→1000 over 300px).
   expect(b.xTicks.map(t => t.v)).toEqual([1, 10, 100, 1000]);
@@ -129,7 +129,7 @@ test('xScale "log": a DC (x=0) sample is dropped, not thrown, and domain clamps 
   const y = Float64Array.from([5, 1, 1, 1]);
   const b = buildPlot({
     lines: [{ x, y, color: '#000', opacity: 1, width: 1, dashed: false, yAxis: 'left', xMonotonic: true }],
-    xLabel: 'Frequency (Hz)', yLabel: '|H|', xScale: 'log', xRange: null, yRange: [0, 6],
+    xLabel: 'Frequency (Hz)', yLabel: '|H|', xScale: 'log', xRange: null, yRange: [0, 6], grid: -1,
   }, 300, 300);
   // Domain lower bound clamped to the first positive datum (1), not 0.
   expect(b.xDomain[0]).toBeCloseTo(1, 9);
@@ -169,7 +169,7 @@ test('yLogAxis true: y ticks are decades and the y mapping is log10 (sono log-fr
   const height = 300;
   const b = buildPlot({
     lines: [], xLabel: 'Time (s)', yLabel: 'Frequency (Hz)',
-    yLogAxis: true, xRange: [0, 1], yRange: [1, 1000],
+    yLogAxis: true, xRange: [0, 1], yRange: [1, 1000], grid: -1,
   }, 300, height);
   // Decade ticks over [1,1000]; each decade is height/3 px (SVG y grows down,
   // so the top value 1000 is at px 0 and the bottom value 1 is at px=height).
@@ -302,4 +302,31 @@ test('right-axis (coherence) lines never leak into the windowed left-axis y fit'
     lines: [left, right], xLabel: '', yLabel: '', xRange: [50, 80], yRange: null, y2Range: [0, 1],
   }, 800, 400);
   expect(b.yDomain[1]).toBeCloseTo(0.8, 9);
+});
+
+test('buildPlot resolves Frequency (kHz) and kHz text', () => {
+  const b = buildPlot({ lines: [], xLabel: 'Frequency (Hz)', yLabel: '', xQuantity: 'freq',
+    xRange: [0, 24000], yRange: [0, 1] }, 1000, 300);
+  expect(b.xLabel).toBe('Frequency (kHz)');
+  expect(b.xTicks[1].text).toBe('2');
+});
+test('auto log x has minor lines in px between the labels', () => {
+  const b = buildPlot({ lines: [], xLabel: 'Frequency (Hz)', yLabel: '', xQuantity: 'freq', xScale: 'log',
+    xRange: [1000, 24000], yRange: [0, 1] }, 1000, 300);
+  expect(b.xMinor.length).toBe(6);
+  expect(b.xMinor.every((px) => px > 0 && px < 1000)).toBe(true);
+});
+test('a wider plot gets more x labels', () => {
+  const m = { lines: [], xLabel: 'Time (s)', yLabel: '', xQuantity: 'time' as const, xRange: [0, 30] as [number, number], yRange: [0, 1] as [number, number] };
+  expect(buildPlot(m, 1200, 300).xTicks.length).toBeGreaterThan(buildPlot(m, 300, 300).xTicks.length);
+});
+test('the grid level on the model reaches the ticks', () => {
+  const m = { lines: [], xLabel: '', yLabel: '', xRange: [0, 100] as [number, number], yRange: [0, 1] as [number, number] };
+  expect(buildPlot({ ...m, grid: 1 }, 800, 300).xMinor.length).toBeGreaterThan(0);
+  expect(buildPlot(m, 800, 300).xMinor).toEqual([]);
+});
+test('y2 ticks carry text', () => {
+  const b = buildPlot({ lines: [], xLabel: '', yLabel: '', xRange: [0, 1], yRange: [0, 1], y2Range: [0, 1] }, 800, 300);
+  expect(b.y2Ticks.length).toBeGreaterThan(1);
+  expect(b.y2Ticks.every((t) => t.text.length > 0)).toBe(true);
 });

@@ -68,7 +68,8 @@ describe('printFigureSvg, one pane', () => {
   it("prints buildPlot's ticks with a true minus", () => {
     const f = printFigureSvg({ panes: [{ model: tfModel() }], kind: 'default', widthMm: 160 });
     const ticks = f.texts.filter((t) => t.role === 'tick').map((t) => t.text);
-    expect(ticks).toEqual(expect.arrayContaining(['−60', '−40', '−20', '0', '100', '500', '0.5', '1']));
+    // x 0..500 Hz, y −72..6 dB, y2 0..1 (the size-aware engine's picks at 160 mm).
+    expect(ticks).toEqual(expect.arrayContaining(['−70', '−60', '−50', '−40', '−30', '−20', '−10', '0', '100', '500', '0.2', '0.4', '0.6', '0.8', '1']));
     expect(ticks.some((t) => t.includes('-'))).toBe(false);
   });
   it('every text sits inside the canvas, with a right axis and a last tick on the right edge', () => {

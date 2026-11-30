@@ -1311,3 +1311,21 @@ test('a visible line\'s width reaches the time, frequency and TF lines; coherenc
     .lines.find((l) => l.yAxis === 'right')!;
   expect(coh.width).toBe(1);
 });
+
+test('axis quantities: time, frequency, tf phase, Nyquist', () => {
+  const sets: SetArrays[] = [{
+    setId: 0,
+    time: { axis: Float64Array.from([0, 1]), data: decodeArray(real([2, 1], [1, 2])) },
+    freq: { axis: Float64Array.from([0, 1]), data: decodeArray(cplx([2, 1], [1, 0, 2, 0])), nChannels: 1 },
+    tf: { axis: Float64Array.from([50]), data: decodeArray(cplx([1, 1], [0, 1])), chIn: 0, nChannels: 2 },
+  } as SetArrays];
+  const vis0 = [vis(0, 0, 'on')];
+  expect(buildPlotModel({ view: 'time', sets, visible: vis0 }).xQuantity).toBe('time');
+  expect(buildPlotModel({ view: 'frequency', freqMode: 'fft', sets, visible: vis0 }).xQuantity).toBe('freq');
+  const ph = buildPlotModel({ view: 'tf', tfPlotType: 'phase', sets, visible: [vis(0, 1, 'on')] });
+  expect(ph.xQuantity).toBe('freq');
+  expect(ph.yQuantity).toBe('phase');
+  const ny = buildPlotModel({ view: 'tf', tfPlotType: 'nyquist', sets, visible: [vis(0, 1, 'on')], freqRange: null });
+  expect(ny.xQuantity).toBeUndefined();
+  expect(ny.yQuantity).toBeUndefined();
+});

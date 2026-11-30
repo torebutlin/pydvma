@@ -5,7 +5,8 @@
  * renderer; unit-tested in `tests/plot/build.test.ts` and budgeted by
  * `tests/plot/perf.test.ts`.
  */
-import { niceTicks, scaleLinear, scaleLog, decadeTicks, logDomain } from './scales';
+import { scaleLinear, scaleLog, logDomain } from './scales';
+import { axisTicks, axisLabel, monoMeasure, type AxisQuantity, type GridLevel } from './ticks';
 import { logFreqFloor, minPositiveX } from './logFloor';
 import { minMaxDecimate } from './decimate';
 
@@ -90,16 +91,39 @@ export interface PlotModel {
   yLogAxis?: boolean;
   xRange: [number, number] | null; yRange: [number, number] | null;
   y2Range?: [number, number];
+  /** What the x axis holds (selects kHz/ms tick units); absent = plain numbers. */
+  xQuantity?: AxisQuantity;
+  /** What the y axis holds ('phase' selects the degree step ladder). */
+  yQuantity?: AxisQuantity;
+  /** Grid level (-1 coarser .. 2 finest); absent = 0 (auto). */
+  grid?: GridLevel;
 }
 
 /**
  * Render-ready output: tick positions in px, one SVG path descriptor
  * per line, and the resolved domains (for zoom/pan bookkeeping).
  */
+export interface BuiltTick { v: number; px: number; text: string }
+
+/** Font size (px) of the on-screen tick labels (PlotSurface's `.tick`, mono). */
+export const SCREEN_TICK_FONT_PX = 10.5;
+
+/**
+ * Tick-layout inputs: label font size and width measurer, in the same
+ * units as the width/height given to `buildPlot`. Defaults to the
+ * on-screen mono tick font.
+ */
+export interface BuildOptions { fontSize?: number; measure?: (text: string) => number }
+
 export interface BuiltPlot {
-  xTicks: Array<{ v: number; px: number }>;
-  yTicks: Array<{ v: number; px: number }>;
-  y2Ticks: Array<{ v: number; px: number }>;
+  /** Labelled ticks, laid out for the plot's size (see `axisTicks`). */
+  xTicks: BuiltTick[];
+  yTicks: BuiltTick[];
+  y2Ticks: BuiltTick[];
+  /** Unlabelled grid lines, px along the axis, strictly inside the plot. */
+  xMinor: number[]; yMinor: number[];
+  /** Axis labels with the unit matching the printed ticks (e.g. kHz). */
+  xLabel: string; yLabel: string;
   paths: Array<{ d: string; color: string; opacity: number; width: number; dashed: boolean }>;
   xDomain: [number, number]; yDomain: [number, number];
 }
@@ -208,6 +232,12 @@ function upperBound(x: ArrayLike<number>, v: number): number {
  * off-screen global peak. `squareAspect` then equalises both domain spans
  * around their centres (spec §5: Nyquist square).
  *
+ * Ticks: each axis is laid out by `axisTicks` for its length in the SAME
+ * units as `width`/`height` (labels, text, minor grid lines and the
+ * kHz/ms-resolved axis labels), so a wider plot gets more labels. `opts`
+ * gives the tick font size and width measurer in those units (default: the
+ * on-screen mono tick font). Domains are computed as they always were.
+ *
  * Decimation strategy per line:
  * - Nyquist (`squareAspect`): x is parametric, so min-max decimation
  *   by index is only safe as a last resort — lines under 8k points
@@ -227,7 +257,12 @@ function upperBound(x: ArrayLike<number>, v: number): number {
  * first FINITE sample (all-NaN columns emit no points), and the path
  * builder bridges across any non-finite point that remains.
  */
-export function buildPlot(model: PlotModel, width: number, height: number): BuiltPlot {
+export function buildPlot(
+  model: PlotModel, width: number, height: number, opts: BuildOptions = {},
+): BuiltPlot {
+  const fontSize = opts.fontSize ?? SCREEN_TICK_FONT_PX;
+  const measure = opts.measure ?? monoMeasure(fontSize);
+  const level: GridLevel = model.grid ?? 0;
   let xDomain = model.xRange ?? dataExtent(model.lines, 'x', 'any');
   // Auto-fit y to what is ACTUALLY VISIBLE: with an x window committed, only
   // the samples inside it (round-11 P5). Nyquist is excluded — its x is
@@ -306,12 +341,23 @@ export function buildPlot(model: PlotModel, width: number, height: number): Buil
     return { d, color: line.color, opacity: line.opacity, width: line.width, dashed: line.dashed };
   });
 
+  const xt = axisTicks({ domain: xDomain, log: logX, length: width, orient: 'x', fontSize, measure,
+    level, quantity: model.xQuantity });
+  const yt = axisTicks({ domain: yDomain, log: logY, length: height, orient: 'y', fontSize, measure,
+    level, quantity: model.yQuantity });
+  const y2t = model.y2Range
+    ? axisTicks({ domain: model.y2Range, log: false, length: height, orient: 'y', fontSize, measure, level })
+    : null;
+  const inside = (px: number, len: number) => px > 0 && px < len;
+
   return {
     paths, xDomain, yDomain,
-    xTicks: (logX ? decadeTicks(xDomain[0], xDomain[1]) : niceTicks(xDomain[0], xDomain[1]))
-      .map(v => ({ v, px: sx(v) })),
-    yTicks: (logY ? decadeTicks(yDomain[0], yDomain[1]) : niceTicks(yDomain[0], yDomain[1]))
-      .map(v => ({ v, px: sy(v) })),
-    y2Ticks: model.y2Range ? niceTicks(model.y2Range[0], model.y2Range[1], 4).map(v => ({ v, px: sy2(v) })) : [],
+    xTicks: xt.major.map(t => ({ v: t.v, px: sx(t.v), text: t.text })),
+    yTicks: yt.major.map(t => ({ v: t.v, px: sy(t.v), text: t.text })),
+    y2Ticks: y2t ? y2t.major.map(t => ({ v: t.v, px: sy2(t.v), text: t.text })) : [],
+    xMinor: xt.minor.map(v => sx(v)).filter(px => inside(px, width)),
+    yMinor: yt.minor.map(v => sy(v)).filter(px => inside(px, height)),
+    xLabel: axisLabel(model.xLabel, xt.unit),
+    yLabel: axisLabel(model.yLabel, yt.unit),
   };
 }

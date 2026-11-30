@@ -746,7 +746,7 @@ export function buildPlotModel(args: PlotModelArgs): PlotModel {
     }
     const unit = commonUnit(byId, args.visible);
     const yLabel = unit ? `Amplitude (${unit})` : 'Amplitude';
-    return { ...EMPTY, lines, xLabel: 'Time (s)', yLabel, xRange: xr, yRange: yr };
+    return { ...EMPTY, lines, xLabel: 'Time (s)', yLabel, xQuantity: 'time', xRange: xr, yRange: yr };
   }
 
   if (args.view === 'frequency') {
@@ -909,7 +909,7 @@ export function buildPlotModel(args: PlotModelArgs): PlotModel {
       }
     }
     lines.push(...bandLines);
-    return { ...EMPTY, lines, xLabel: 'Frequency (Hz)', yLabel, xScale: args.xScale, xRange: xr, yRange: yr };
+    return { ...EMPTY, lines, xLabel: 'Frequency (Hz)', yLabel, xQuantity: 'freq', xScale: args.xScale, xRange: xr, yRange: yr };
   }
 
   if (args.view === 'tf') {
@@ -1106,11 +1106,12 @@ export function buildPlotModel(args: PlotModelArgs): PlotModel {
     }
 
     return {
-      ...EMPTY, lines, xLabel: 'Frequency (Hz)', yLabel, xScale: args.xScale, xRange: xr, yRange: yr,
+      ...EMPTY, lines, xLabel: 'Frequency (Hz)', yLabel, xQuantity: 'freq', xScale: args.xScale, xRange: xr, yRange: yr,
+      ...(type === 'phase' ? { yQuantity: 'phase' as const } : {}),
       ...(cohShown ? { y2Range, y2Label: 'coherence γ²' } : {}),
     };
   }
 
   // sono: heat layer is a separate canvas; PlotSurface renders empty axes.
-  return { ...EMPTY, xLabel: 'Time (s)', yLabel: 'Frequency (Hz)', xRange: xr, yRange: yr };
+  return { ...EMPTY, xLabel: 'Time (s)', yLabel: 'Frequency (Hz)', xQuantity: 'time', yQuantity: 'freq', xRange: xr, yRange: yr };
 }
