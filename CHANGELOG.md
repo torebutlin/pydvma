@@ -5,6 +5,23 @@ follows [semantic versioning](https://semver.org/).
 
 ## Unreleased
 
+## 2.10.0 — 2026-11-30
+
+A round of lab feedback on the web app and the damping fits. Plots now
+choose their tick numbers and grid lines from the room they have: a log
+frequency axis from 1 to 24 kHz reads 1, 2, 5, 10, 20 kHz with lines at
+every 2–9, and a **grid − / +** control in the plot toolbar makes the
+grid coarser or finer. **Save Figure** writes publication figures, laid
+out for a printed width with the font embedded. Each line's colour and
+thickness can be picked from its tray card, and a new set no longer takes
+a colour already on screen. The damping fits stop where a decay meets the
+noise, so their numbers change. Minor rather than patch: `pydvma.analysis`
+gains public names (`DECAY_NEEDS_DB`, `DECAY_DROP_RANGE`,
+`DECAY_FLOOR_MARGIN_DB`, `DECAY_TAIL_FRACTION`, `CWT_DAMPING_END_SCALES`)
+and new damping outputs, and the damping band CSV gains columns. Upgrade
+with `pip install --upgrade "pydvma[serve,soundcard]"`; the lab PCs
+re-run their Setup bat as administrator.
+
 ### Changed
 
 - **Axis ticks and grid are chosen from the room the axis has.** A 4C6

@@ -685,6 +685,10 @@ was added 2026-09-29.
 - On a phone the grid group widens the toolbar, which sets the plot column's width (the page already overflowed at 375 px).
 - The coherence axis at finest with an auto range like [0.95, 1] can touch the y2 label.
 - `DampingPanel` rebuilds `monoMeasure(10.5)` on every render.
+- Nyquist at ≤ 90 px with micro-unit labels can still end with one number on an axis (the finer-step fallback does not check it keeps two; a 1e-6 step would).
+- On the finer shared Nyquist step, greedy thinning can space one axis's labels unevenly (`0, 20, 60`); keeping every k-th multiple would be regular (0.4 % of prints, mostly 70–80 mm).
+- Docstrings: `axisTicks` still says linear axes have minor lines only at levels 1 and 2 (a forced step keeps thinned ticks as lines at −1/0 too); `AxisSpec.step` and `chooseLinear` omit the 0.4 em floor on those lines.
+- The finest level can draw fewer grid lines than finer on some plain axes (pre-existing).
 
 ## Backlog — hardware, acquisition & the next PC session
 

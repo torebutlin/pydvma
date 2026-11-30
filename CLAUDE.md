@@ -20,8 +20,11 @@ own sizes: log ≥ 1 decade labels 1-2-5 × 10ⁿ where they fit with lighter
 lines at 2–9 × 10ⁿ (thinned decades keep a line); a log window under one
 decade uses linear 1-2-5 steps; phase ladder (±180 → 90°/45°); greedy
 thinning, never overlapping; kHz when a 'freq' axis's top ≥ 10 000 Hz and
-ms when a 'time' window spans < 0.1 s, both decided from the domain
-(`PlotModel.xQuantity/yQuantity`); Nyquist shares one step on both axes.
+ms when the whole 'time' window lies within 0.1 s of zero
+(max(|lo|,|hi|) < 0.1 s), both decided from the domain
+(`PlotModel.xQuantity/yQuantity`), so screen and figure agree; Nyquist
+shares one step on both axes (the coarser pick when both keep two
+numbers, else the finer, thinned labels kept as lines).
 `buildPlot` returns tick `text`, `xMinor/yMinor` and resolved labels;
 PlotSurface draws two weights (`CHROME.gridMajor`/`--grid-major` new, the
 old faint colour is now the minor line); the Bode phase pane reserves the
@@ -32,12 +35,13 @@ corner x number is dropped (fixes the < 60 mm collision TODO). Toolbar
 strip `grid − <level> +` per view (`ViewSlice.grid` −1..2, `setGrid`, not
 in history, session only), carried to figures via `PlotModel.grid`; typed
 limits say `x (s)`/`x (Hz)`. Damping charts use the engine, no control.
-Live scope, navigator, OscCanvas untouched. **Two residuals offered to
-Tore, not fixed:** a small or coarse Nyquist square can leave one axis
-with a single number (shared coarser step); the < 0.1 s ms rule turns a
-short window far from zero into 25000… ms labels. Follow-ups in TODO.md
-"Axis tick follow-ups". Suites: check 0/0 (210 files), vitest 1615/1,
-Playwright 126 passed/32 skipped, mkdocs --strict clean. NB Playwright
+Live scope, navigator, OscCanvas untouched. Two residuals the last
+review found (a single Nyquist number on small/coarse plots; 25000… ms
+labels for a short window far from zero) were fixed on Tore's yes
+(4972a7e, abcce64). Follow-ups in TODO.md "Axis tick follow-ups".
+Suites: check 0/0, vitest 1616/1, Playwright 126 passed/32 skipped,
+mkdocs --strict clean. Released as 2.10.0 (minor, Tore's call; see the
+release block). NB Playwright
 reuses any server already on 4173 (`reuseExistingServer`), so a stale
 preview there would test an old build; use the `webui-dev` launch entry
 (port 5174) for manual checks.
