@@ -8,8 +8,21 @@ consolidated in `dev/hardware-lessons-learnt.md` — read it before any
 sound-card or lab-PC work; TODO.md's hardware section lists what is
 still open.**
 
-**v2.10.0 IS CUT, NOT YET UPLOADED (2026-11-30, Mac); master NOT
-pushed.** MINOR (Tore's call over a patch: `pydvma.analysis` gains
+**v2.10.0 IS RELEASED END TO END (2026-12-01, Mac).** Tore uploaded
+with twine; PyPI's wheel and sdist are byte-identical to the verified
+build (sha256 e7a5e5c9… / dec2c73f…); master pushed (Pages serves the
+same `index-QTgk6TBW.js`); tag `v2.10.0` is at the cut `8ae0108`
+(lightweight) and pushed; the GitHub release "v2.10.0" (Latest) carries
+the CHANGELOG body and both files, so Zenodo archives it. Trap 3
+re-checked on the DOWNLOADED wheel: embedded `pydvma-2.10.0` engine
+wheel referenced by the bundled `index-QTgk6TBW.js`, all 27
+`pydvma/*.py` byte-identical to `v2.10.0` in both the fat and the engine
+wheel, METADATA 2.10.0. A clean venv installing `pydvma[serve]==2.10.0`
+from PyPI serves its own UI (engine wheel 200) and greets `{v:1,
+pydvma:'2.10.0', journal:true, files:true}` (`files:false`
+cross-origin). **The lab PCs upgrade by re-running their Setup bat as
+administrator.** Nothing is pending on the release side. The cut, as
+recorded before the upload: MINOR (Tore's call over a patch: `pydvma.analysis` gains
 public names — `DECAY_NEEDS_DB`, `DECAY_DROP_RANGE`,
 `DECAY_FLOOR_MARGIN_DB`, `DECAY_TAIL_FRACTION`, `CWT_DAMPING_END_SCALES`
 — and damping outputs, and the band CSV gains columns). Carries the
@@ -29,10 +42,7 @@ wheel 200), greets `{v:1, pydvma:'2.10.0', journal:true, files:true}`
 NB four `session-journal.spec` tests failed first because ANOTHER
 project's server (a surround_sound `tools/serve.js`) held port 8767;
 they pass with `JOURNAL_PORT=8779` — check `lsof -iTCP:87xx` before
-blaming a bridge spec. **Next: Tore's `twine upload` of the two files,
-then tag `v2.10.0` at `8ae0108`, the GitHub release from the notes file
-(Zenodo archives it), trap 3 on the downloaded wheel, and the lab PCs
-re-run their Setup bat as administrator.**
+blaming a bridge spec.
 
 As of 2026-11-30 (Mac; released as 2.10.0, above):
 **axis ticks and grid lines fit their space, plus a grid − / + control**
