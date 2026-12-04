@@ -139,3 +139,41 @@ def test_simulated_axis_holds_every_band_rows_window():
         assert f_range == pytest.approx((edges[0] * f_lo, edges[1] * f_hi))
         assert f_range[0] <= f_lo / math.sqrt(ratio) * (1 + 1e-12)
         assert f_range[1] >= f_hi * math.sqrt(ratio) * (1 - 1e-12)
+
+
+# --- per-R trial counts (more trials where the band holds fewer half-power widths) ---
+
+def test_per_R_trial_counts_are_honoured_and_worker_independent():
+    kw = dict(kinds=('point',), spacings=('wl',), bands=('third-octave',), seed=5)
+    mg, Rg, key = [0.5, 2.0], [10.0, 40.0], 'point|wl|third-octave'
+    t1 = cal.generate_tables(mg, Rg, trials=2, trials_by_R=[2, 5], workers=1, **kw)
+    t2 = cal.generate_tables(mg, Rg, trials=2, trials_by_R=[2, 5], workers=2, **kw)
+    assert t1['tables'] == t2['tables']
+    assert t1['trials'] == 2 and t1['trials_by_R'] == [2, 5]
+    two = cal.generate_tables(mg, Rg, trials=2, **kw)
+    five = cal.generate_tables(mg, Rg, trials=5, **kw)
+    assert 'trials_by_R' not in two                   # None keeps the uniform count
+    tab, a, b = t1['tables'][key], two['tables'][key], five['tables'][key]
+    for name in ('r', 's', 'w'):                      # column R = 10 drew 2 trials, R = 40 drew 5
+        for q in range(3):
+            for i in range(len(mg)):
+                np.testing.assert_equal(tab[name][q][i][0], a[name][q][i][0])
+                np.testing.assert_equal(tab[name][q][i][1], b[name][q][i][1])
+    assert [row[1] for row in tab['r'][1]] != [row[1] for row in a['r'][1]]
+    for bad in ([2], [2, 0]):
+        with pytest.raises(ValueError, match='trials_by_R'):
+            cal.generate_tables(mg, Rg, trials=2, trials_by_R=bad, **kw)
+
+
+def test_per_R_trial_counts_round_trip_through_the_module(tmp_path, monkeypatch):
+    t = _fake(_r)
+    t['trials'], t['trials_by_R'] = 4, [40, 12, 4]
+    path = tmp_path / '_tables_per_R.py'
+    cal.write_module(t, str(path))
+    spec = importlib.util.spec_from_file_location('_tables_per_R', path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    assert mod.TRIALS_BY_R == [40, 12, 4] and mod.TRIALS == 4
+    assert 'trials per cell, by R: 40, 12, 4' in mod.__doc__
+    monkeypatch.setitem(sys.modules, 'pydvma._overlap_tables', mod)
+    assert cal.load_tables()['trials_by_R'] == [40, 12, 4]

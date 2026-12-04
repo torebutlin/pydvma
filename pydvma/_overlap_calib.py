@@ -23,6 +23,7 @@ import importlib
 import math
 import time
 import warnings
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 import numpy as np
@@ -129,10 +130,12 @@ def _plain(x):
 
 def generate_tables(m_grid, R_grid, *, kinds=_KINDS, spacings=SPACINGS,
                     bands=('octave', 'third-octave'), trials: int, seed: int,
-                    workers: int = 1, progress=None) -> dict:
+                    workers: int = 1, progress=None,
+                    trials_by_R: Sequence[int] | None = None) -> dict:
     """Tabulate the band statistics by Monte Carlo simulation.
 
-    Each cell (kind, spacing, bands, m, R) simulates ``trials`` FRFs with
+    Each cell (kind, spacing, bands, m, R) simulates ``trials`` FRFs, or
+    ``trials_by_R[R_index]`` when ``trials_by_R`` is given, with
     ``synthetic_frf`` (Gaussian mode shapes) around a band centred on
     ``f_c = 1000`` Hz with edges ``f_c*ratio**-0.5`` and ``f_c*ratio**0.5``:
     ``eta = (f_hi - f_lo)/(R*f_c)``, ``n = m/(eta*f_c)``, bin width
@@ -146,13 +149,22 @@ def generate_tables(m_grid, R_grid, *, kinds=_KINDS, spacings=SPACINGS,
     Every cell draws its trials from its own generator, seeded with
     ``numpy.random.SeedSequence([seed, kind_index, spacing_index,
     band_index, m_index, R_index])`` (indices into the arguments), so the
-    result does not depend on ``workers``. Cells with ``m*R > N_MAX_MODES``
-    are not simulated: they copy the largest simulated ``R`` for the same
-    ``m`` and are listed in ``'filled'``.
+    result does not depend on ``workers``. A cell's trials are the first
+    draws of that generator, so a cell run with more trials extends the
+    same sequence. Cells with ``m*R > N_MAX_MODES`` are not simulated: they
+    copy the largest simulated ``R`` for the same ``m`` (with its trial
+    count) and are listed in ``'filled'``.
+
+    The spread of a band statistic falls roughly as ``1/sqrt(R)`` (a band
+    of ``R`` half-power widths holds about ``R`` independent samples) while
+    the cost of a trial grows with ``R``, so ``trials_by_R`` lets small-R
+    cells draw more trials than large-R ones.
 
     Returns a dict with ``'version'`` (``ESTIMATOR_VERSION``),
     ``'m_grid'``, ``'R_grid'``, ``'trials'``, ``'seed'``, ``'filled'`` (a
-    list of ``[m_index, R_index]``), ``'elapsed_s'`` and ``'tables'``.
+    list of ``[m_index, R_index]``), ``'elapsed_s'`` and ``'tables'``, and
+    ``'trials_by_R'`` (a list of ints, one per R) when ``trials_by_R`` is
+    given.
     ``'tables'`` maps ``'<kind>|<spacing>|<bands>'`` to a dict whose
     ``'r'``, ``'s'`` and ``'w'`` are each three m-by-R nested lists, for
     the 16th, 50th and 84th percentiles, and whose ``'w_nan'`` is an m-by-R
@@ -165,14 +177,17 @@ def generate_tables(m_grid, R_grid, *, kinds=_KINDS, spacings=SPACINGS,
         kinds: FRF kinds, from 'point' and 'transfer'.
         spacings: spacing models, from ``SPACINGS``.
         bands: band ladders, keys of ``BAND_RATIOS``.
-        trials: simulated FRFs per cell.
+        trials: simulated FRFs per cell, or the base count, stored as ``'trials'``, when ``trials_by_R`` is given.
         seed: base seed, a non-negative integer.
         workers: worker processes; 1 runs in this process.
         progress: None, or a callable ``progress(done, total)`` called after each simulated cell.
+        trials_by_R: None for ``trials`` in every cell, or one trial count per entry of ``R_grid``.
 
     Raises:
         ValueError: an unknown kind, spacing or band, fewer than one trial,
-            or an m whose every cell is over ``N_MAX_MODES``.
+            a ``trials_by_R`` whose length is not that of ``R_grid`` or
+            with a count below one, or an m whose every cell is over
+            ``N_MAX_MODES``.
     """
     t0 = time.perf_counter()
     m_grid = [float(m) for m in m_grid]
@@ -184,6 +199,13 @@ def generate_tables(m_grid, R_grid, *, kinds=_KINDS, spacings=SPACINGS,
             raise ValueError(f"unknown {name} {bad}; expected from {known}")
     if trials < 1:
         raise ValueError(f"trials must be at least 1, got {trials}")
+    if trials_by_R is None:
+        per_R = [int(trials)] * len(R_grid)
+    else:
+        per_R = [int(t) for t in trials_by_R]
+        if len(per_R) != len(R_grid) or min(per_R, default=1) < 1:
+            raise ValueError(f"trials_by_R needs one count of at least 1 per R value "
+                             f"({len(R_grid)}), got {list(trials_by_R)}")
     over = [[m * R > N_MAX_MODES for R in R_grid] for m in m_grid]
     last = []          # largest simulated R index per m
     for i, row in enumerate(over):
@@ -201,9 +223,9 @@ def generate_tables(m_grid, R_grid, *, kinds=_KINDS, spacings=SPACINGS,
                     for j, R in enumerate(R_grid):
                         if not over[i][j]:
                             cells.append(((ki, si, bi, i, j),
-                                          (kind, spacing, band, m, R, int(trials),
+                                          (kind, spacing, band, m, R, per_R[j],
                                            (int(seed), ki, si, bi, i, j))))
-    cells.sort(key=lambda c: -_cell_cost(c[1][2], c[1][3], c[1][4]))   # costliest first
+    cells.sort(key=lambda c: -_cell_cost(c[1][2], c[1][3], c[1][4]) * c[1][5])  # costliest first
     results = {}
     total = len(cells)
     if workers <= 1:
@@ -238,18 +260,22 @@ def generate_tables(m_grid, R_grid, *, kinds=_KINDS, spacings=SPACINGS,
                 tab = {name: _plain(q[:, s]) for s, name in enumerate(_STATS)}
                 tab['w_nan'] = _plain(w_nan)
                 tables[f'{kind}|{spacing}|{band}'] = tab
-    return {'version': ESTIMATOR_VERSION, 'm_grid': m_grid, 'R_grid': R_grid,
-            'trials': int(trials), 'seed': int(seed), 'filled': filled,
-            'elapsed_s': time.perf_counter() - t0, 'tables': tables}
+    out = {'version': ESTIMATOR_VERSION, 'm_grid': m_grid, 'R_grid': R_grid,
+           'trials': int(trials), 'seed': int(seed), 'filled': filled,
+           'elapsed_s': time.perf_counter() - t0, 'tables': tables}
+    if trials_by_R is not None:
+        out['trials_by_R'] = per_R
+    return out
 
 
 def write_module(tables: dict, path: str, *, notes: str = '') -> None:
     """Write calibration tables as a Python module of plain literals.
 
     The module defines ``VERSION``, ``M_GRID``, ``R_GRID``, ``TRIALS``,
-    ``SEED``, ``FILLED`` and ``TABLES``, and ``nan`` and ``inf`` so that
-    non-finite values read back. Its docstring records the grid sizes, the
-    trial count, the seed, the elapsed time when ``tables`` has
+    ``SEED``, ``FILLED`` and ``TABLES``, ``TRIALS_BY_R`` when ``tables``
+    has ``'trials_by_R'``, and ``nan`` and ``inf`` so that non-finite
+    values read back. Its docstring records the grid sizes, the trial count
+    (per R when given), the seed, the elapsed time when ``tables`` has
     ``'elapsed_s'``, and ``notes``. ``load_tables`` reads it back.
 
     Returns None.
@@ -262,6 +288,14 @@ def write_module(tables: dict, path: str, *, notes: str = '') -> None:
     mg, Rg = tables['m_grid'], tables['R_grid']
     filled = [[int(i), int(j)] for i, j in tables.get('filled', [])]
     elapsed = tables.get('elapsed_s')
+    per_R = tables.get('trials_by_R')
+    per_R = None if per_R is None else [int(t) for t in per_R]
+    if per_R is None:
+        trial_line = (f"Monte Carlo trials per cell: {int(tables['trials'])}; "
+                      f"seed: {int(tables['seed'])}.")
+    else:
+        trial_line = (f"Monte Carlo trials per cell, by R: {', '.join(map(str, per_R))} "
+                      f"(base {int(tables['trials'])}); seed: {int(tables['seed'])}.")
     notes = notes.replace('\\', '\\\\').replace('"""', '\\"\\"\\"')
     doc = [
         'Calibration tables for the modal overlap estimators (Woodhouse & Langley 2012).',
@@ -272,7 +306,7 @@ def write_module(tables: dict, path: str, *, notes: str = '') -> None:
         f"Estimator version: {tables['version']}.",
         f'Grid: {len(mg)} m values ({min(mg):g} to {max(mg):g}) x {len(Rg)} R values '
         f'({min(Rg):g} to {max(Rg):g}), {len(tables["tables"])} tables.',
-        f"Monte Carlo trials per cell: {int(tables['trials'])}; seed: {int(tables['seed'])}.",
+        trial_line,
         f'Cells over N_MAX_MODES, copied from the largest simulated R: {len(filled)}.',
         f'Elapsed: {elapsed:.1f} s.' if elapsed is not None else 'Elapsed: not recorded.',
     ]
@@ -285,6 +319,7 @@ def write_module(tables: dict, path: str, *, notes: str = '') -> None:
            f"VERSION = {str(tables['version'])!r}",
            f"TRIALS = {int(tables['trials'])!r}",
            f"SEED = {int(tables['seed'])!r}",
+           *([f'TRIALS_BY_R = {per_R!r}'] if per_R is not None else []),
            f'M_GRID = {_plain(mg)!r}',
            f'R_GRID = {_plain(Rg)!r}',
            f'FILLED = {filled!r}',
@@ -310,16 +345,20 @@ def write_module(tables: dict, path: str, *, notes: str = '') -> None:
 
 def _from_module(mod):
     """The tables dict held by a module ``write_module`` wrote."""
-    return {'version': mod.VERSION, 'm_grid': mod.M_GRID, 'R_grid': mod.R_GRID,
-            'trials': mod.TRIALS, 'seed': mod.SEED, 'tables': mod.TABLES,
-            'filled': getattr(mod, 'FILLED', [])}
+    out = {'version': mod.VERSION, 'm_grid': mod.M_GRID, 'R_grid': mod.R_GRID,
+           'trials': mod.TRIALS, 'seed': mod.SEED, 'tables': mod.TABLES,
+           'filled': getattr(mod, 'FILLED', [])}
+    if hasattr(mod, 'TRIALS_BY_R'):
+        out['trials_by_R'] = mod.TRIALS_BY_R
+    return out
 
 
 def load_tables(tables: dict | None = None) -> dict:
     """Load calibration tables and check that they match the estimator.
 
     Returns the tables as a dict in the form ``generate_tables`` returns,
-    with ``'filled'`` present (empty when the input has none).
+    with ``'filled'`` present (empty when the input has none), and
+    ``'trials_by_R'`` only when the tables carry per-R trial counts.
 
     Args:
         tables: tables in that form, or None to load the shipped module ``pydvma._overlap_tables``.
