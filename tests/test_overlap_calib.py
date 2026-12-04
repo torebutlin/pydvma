@@ -130,3 +130,12 @@ def test_cells_over_the_mode_cap_are_copied(monkeypatch):
         for q in tab[name]:
             np.testing.assert_equal(q[0][1], q[0][0])   # NaN-aware
     assert tab['w_nan'][0][1] == tab['w_nan'][0][0] and 0.0 <= tab['w_nan'][0][0] <= 1.0
+
+
+def test_simulated_axis_holds_every_band_rows_window():
+    # the sliding window of a band row reaches f*sqrt(ratio): the axis must cover it
+    for band, edges in (('octave', (0.7, math.sqrt(2))), ('third-octave', (0.7, 1.3))):
+        ratio, f_lo, f_hi, *_, f_range = cal._cell_geometry(band, 1.0, 50.0)
+        assert f_range == pytest.approx((edges[0] * f_lo, edges[1] * f_hi))
+        assert f_range[0] <= f_lo / math.sqrt(ratio) * (1 + 1e-12)
+        assert f_range[1] >= f_hi * math.sqrt(ratio) * (1 - 1e-12)

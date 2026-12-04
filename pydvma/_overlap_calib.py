@@ -48,20 +48,27 @@ largest simulated ``R`` for the same ``m`` and are listed in the tables'
 
 _KINDS = ('point', 'transfer')
 _F_C = 1000.0                   # band centre in Hz in generation
-_RANGE = (0.7, 1.3)             # simulated axis, as multiples of the band edges
+_RANGE = (0.7, 1.3)             # simulated axis at least this, as multiples of the band edges
 _QUANTILES = (0.16, 0.5, 0.84)
 _STATS = ('r', 's', 'w')
 _QUANTILE_NAMES = ('16th', '50th', '84th')
 
 
 def _cell_geometry(band, m, R):
-    """Band edges, loss factor, mode density and bin width of one table cell."""
+    """Band edges, loss factor, mode density, bin width and simulated axis of one cell.
+
+    The axis runs from ``min(0.7, ratio**-0.5)*f_lo`` to
+    ``max(1.3, ratio**0.5)*f_hi``, so the sliding window of every band row
+    (``f/sqrt(ratio)`` to ``f*sqrt(ratio)``) lies inside the data, as for a
+    measured FRF that runs past the band.
+    """
     ratio = BAND_RATIOS[band]
     f_lo, f_hi = _F_C / math.sqrt(ratio), _F_C * math.sqrt(ratio)
     eta = (f_hi - f_lo) / (R * _F_C)
     n = m / (eta * _F_C)
     df = eta * _F_C / HW_GEN
-    return ratio, f_lo, f_hi, eta, n, df
+    f_range = (min(_RANGE[0], ratio ** -0.5) * f_lo, max(_RANGE[1], ratio ** 0.5) * f_hi)
+    return ratio, f_lo, f_hi, eta, n, df, f_range
 
 
 def _cell_cost(band, m, R):
@@ -76,8 +83,7 @@ def _cell_cost(band, m, R):
         m: modal overlap.
         R: band width in half-power bandwidths.
     """
-    _, f_lo, f_hi, _, n, df = _cell_geometry(band, m, R)
-    lo, hi = f_lo * _RANGE[0], f_hi * _RANGE[1]
+    _, _, _, _, n, df, (lo, hi) = _cell_geometry(band, m, R)
     modes = n * (hi * 1.25 - lo * 0.75)       # synthetic_frf's default margin
     return modes * (hi - lo) / df
 
@@ -88,11 +94,11 @@ def _simulate_cell(task):
     Module level, so a spawned worker process can import it.
     """
     kind, spacing, band, m, R, trials, entropy = task
-    ratio, f_lo, f_hi, eta, n, df = _cell_geometry(band, m, R)
+    ratio, f_lo, f_hi, eta, n, df, f_range = _cell_geometry(band, m, R)
     rng = np.random.default_rng(np.random.SeedSequence(list(entropy)))
     out = np.empty((trials, 3))
     for k in range(trials):
-        f, Y = synthetic_frf(n, eta, (f_lo * _RANGE[0], f_hi * _RANGE[1]), df,
+        f, Y = synthetic_frf(n, eta, f_range, df,
                              spacing=spacing, shapes='gaussian', kind=kind, rng=rng)
         i0 = int(np.searchsorted(f, f_lo, side='left'))
         i1 = int(np.searchsorted(f, f_hi, side='left'))
@@ -130,7 +136,9 @@ def generate_tables(m_grid, R_grid, *, kinds=_KINDS, spacings=SPACINGS,
     ``synthetic_frf`` (Gaussian mode shapes) around a band centred on
     ``f_c = 1000`` Hz with edges ``f_c*ratio**-0.5`` and ``f_c*ratio**0.5``:
     ``eta = (f_hi - f_lo)/(R*f_c)``, ``n = m/(eta*f_c)``, bin width
-    ``eta*f_c/HW_GEN`` and an axis from ``0.7*f_lo`` to ``1.3*f_hi``. It
+    ``eta*f_c/HW_GEN`` and an axis from ``min(0.7, ratio**-0.5)*f_lo`` to
+    ``max(1.3, ratio**0.5)*f_hi``, so the sliding window of every band row
+    lies inside the data, as for a measured FRF that runs past the band. It
     takes ``band_statistics`` over the band's rows and stores the 16th, 50th
     and 84th percentiles (NaN-aware) of ``r``, ``s`` and ``w_hz/(eta*f_c)``,
     the measured width over the true one.
