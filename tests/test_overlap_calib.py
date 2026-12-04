@@ -177,3 +177,13 @@ def test_per_R_trial_counts_round_trip_through_the_module(tmp_path, monkeypatch)
     assert 'trials per cell, by R: 40, 12, 4' in mod.__doc__
     monkeypatch.setitem(sys.modules, 'pydvma._overlap_tables', mod)
     assert cal.load_tables()['trials_by_R'] == [40, 12, 4]
+
+
+# --- the shipped tables ---
+
+def test_shipped_tables_load_and_match_estimator():
+    t = cal.load_tables()
+    assert t['version'] == ESTIMATOR_VERSION
+    assert t['m_grid'][0] <= 0.1 and t['m_grid'][-1] >= 30
+    assert t['R_grid'][0] <= 5 and t['R_grid'][-1] >= 1000
+    assert len(t['tables']) == 12
