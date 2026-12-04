@@ -65,6 +65,7 @@ from dataclasses import dataclass, field, fields, is_dataclass
 
 import numpy as np
 from scipy.optimize import brentq
+from scipy.signal import detrend
 
 from . import acoustics
 from .analysis import DECAY_TAIL_FRACTION
@@ -512,8 +513,11 @@ def _noise_y2(tf, ch, td, f, mt, label):
     The response column is ``settings.ch_out_set[ch]`` (``ch + 1`` without
     it), the force column ``settings.ch_in`` (0 without it). The noise power
     is the DFT of the response's last ``DECAY_TAIL_FRACTION`` of the record,
-    scaled to the whole record's DFT, over the force's ``|F|^2``; it is read
-    at the record's DFT bin nearest each ``f`` and converted like ``Y``.
+    with its linear trend removed, scaled to the whole record's DFT, over the
+    force's ``|F|^2``; it is read at the record's DFT bin nearest each ``f``
+    and converted like ``Y``. The trend goes because the cut-off tail would
+    spread a DC offset or a settling drift over every bin as a sinc, where
+    the whole record's DFT keeps an offset in bin 0.
     """
     s = tf.settings
     out_set = getattr(s, 'ch_out_set', None)
@@ -526,7 +530,8 @@ def _noise_y2(tf, ch, td, f, mt, label):
                          f"the line needs response {col} and force {ch_in}")
     N = x.shape[0]
     n_tail = max(1, int(round(DECAY_TAIL_FRACTION * N)))
-    noise = np.abs(np.fft.rfft(x[-n_tail:, col], n=N)) ** 2 * (N / n_tail)
+    tail = detrend(x[-n_tail:, col], type='linear')
+    noise = np.abs(np.fft.rfft(tail, n=N)) ** 2 * (N / n_tail)
     force = np.abs(np.fft.rfft(x[:, ch_in])) ** 2
     with np.errstate(divide='ignore', invalid='ignore'):
         nH2 = noise / force
@@ -775,9 +780,11 @@ def estimate_overlap(tf_data, channel=0, *, measurement_type='acc', frf_kind='au
        mean of the same sliding mean of the noise floor, both over the rows
        the statistics keep (``band_snr``), in dB, is under
        ``NOISE_MARGIN_DB``. The noise floor is the DFT power of the
-       response's last ``DECAY_TAIL_FRACTION`` of the record, scaled to the
-       whole record's DFT, over the force's ``|F|^2``, read at the record's
-       DFT bin nearest each line bin and converted to mobility like ``Y``;
+       response's last ``DECAY_TAIL_FRACTION`` of the record with its
+       linear trend removed (a DC offset or a settling drift is not noise),
+       scaled to the whole record's DFT, over the force's ``|F|^2``, read
+       at the record's DFT bin nearest each line bin and converted to
+       mobility like ``Y``;
        a counted peak then also needs a prominence of three times the
        floor's rms ``|Y|``. With a coherence that is not at least 0.999
        everywhere (one frame's coherence is 1 and is ignored): the band
@@ -845,7 +852,7 @@ def estimate_overlap(tf_data, channel=0, *, measurement_type='acc', frf_kind='au
         pooled: not implemented yet; must be False.
         modal_data: not implemented yet; must be None.
         modal_channel: not used yet.
-        time_data: the impulse record the TF was computed from, as one frame of the whole record: a TimeData for every line, a list of TimeData (or None) aligned with the lines, or None for no noise gate from a time record.
+        time_data: the impulse record the TF was computed from, as one frame of the whole record: a TimeData for every line, a list of TimeData (or None) aligned with the lines, or None for no noise gate from a time record. The noise floor is taken from the response's last DECAY_TAIL_FRACTION of the record with its linear trend (offset and slope) removed, so a DC-coupled channel's offset or a settling drift does not count as noise.
 
     Raises:
         ValueError: an unknown ``measurement_type``, ``frf_kind``, ``bands``

@@ -116,8 +116,9 @@ def test_reim_route_agrees_with_variance_route():
     ok = [i for i, g in enumerate(line.regime) if g == 'statistical']
     assert all(line.m_reim_lo[i] <= line.m_var_hi[i] and line.m_var_lo[i] <= line.m_reim_hi[i] for i in ok)
 
-def _hammer_record():
-    """A velocity point FRF hit by a 1 ms hammer, with noise: its TimeData and one-frame TF."""
+def _hammer_record(dc=0.0):
+    """A velocity point FRF hit by a 1 ms hammer, with noise and an offset of ``dc`` times
+    the response's peak: its TimeData and one-frame TF."""
     from pydvma import analysis
     fs, T = 20000.0, 2.0
     N = int(fs * T); df = 1 / T
@@ -126,7 +127,8 @@ def _hammer_record():
     t = np.arange(N) / fs; w = 1e-3                             # 1 ms raised-cosine hammer pulse
     force = np.where(t < w, 0.5 * (1 - np.cos(2 * np.pi * t / w)), 0.0)
     resp = np.convolve(force, h)[:N] / fs
-    resp += 1e-3 * np.abs(resp).max() * np.random.default_rng(15).standard_normal(N)
+    peak = np.abs(resp).max()
+    resp += 1e-3 * peak * np.random.default_rng(15).standard_normal(N) + dc * peak
     td = ds.TimeData(t, np.column_stack([force, resp]), options.MySettings(fs=fs, channels=2))
     return td, analysis.calculate_tf(td, ch_in=0, window=None)
 
@@ -174,3 +176,13 @@ def test_kind_is_decided_on_the_bands_with_signal():
         assert any(np.isfinite(line.m_reim[i]) for i in ok)
         k2500 = int(np.argmin(np.abs(res.fc - 2500)))   # next to the force's 2 kHz zero
         assert line.regime[k2500] == 'noise' and line.snr_db[k2500] < ov.NOISE_MARGIN_DB
+
+def test_noise_floor_ignores_a_dc_offset_in_the_response():
+    bands = {}
+    for dc in (0.0, 0.1):                   # a DC-coupled channel: 10 % of the response's peak
+        td, tf = _hammer_record(dc)
+        res = ov.estimate_overlap(tf, measurement_type='vel', time_data=td, f_range=(300, 9000))
+        bands[dc] = res.lines[0].regime
+    low = [k for k, fc in enumerate(res.fc) if fc <= 1600 and bands[0.0][k] != 'noise']
+    assert low and all(bands[0.1][k] != 'noise' for k in low)
+    assert all(g == 'noise' for g, fc in zip(bands[0.1], res.fc) if fc > 3000)
