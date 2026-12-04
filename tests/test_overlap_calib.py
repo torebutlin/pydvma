@@ -187,3 +187,26 @@ def test_shipped_tables_load_and_match_estimator():
     assert t['m_grid'][0] <= 0.1 and t['m_grid'][-1] >= 30
     assert t['R_grid'][0] <= 5 and t['R_grid'][-1] >= 1000
     assert len(t['tables']) == 12
+
+def test_shipped_median_r_is_monotone_in_m():
+    # between adjacent m rows of simulated cells the median r may rise by no more than
+    # half the larger of the two cells' 16-84 % half-widths: Monte Carlo noise on a flat
+    # curve, well inside the spread invert_m reports (it takes a running minimum anyway)
+    t = cal.load_tables()
+    filled = {tuple(c) for c in t['filled']}
+    mg, Rg = t['m_grid'], t['R_grid']
+    bad = []
+    for key, tab in t['tables'].items():
+        q16, med, q84 = (np.array(q, dtype=float) for q in tab['r'])
+        hw = (q84 - q16) / 2
+        for i in range(med.shape[0] - 1):
+            for j in range(med.shape[1]):
+                if (i, j) in filled or (i + 1, j) in filled:
+                    continue
+                # sub-one-mode bands (m*R < 1) are conditional on modes being present; picket fences make r rise there
+                if mg[i] * Rg[j] < 1 or mg[i + 1] * Rg[j] < 1:
+                    continue
+                rise = med[i + 1, j] - med[i, j]
+                if not rise <= 0.5 * max(hw[i, j], hw[i + 1, j]):
+                    bad.append((key, i, j, rise, max(hw[i, j], hw[i + 1, j])))
+    assert not bad, bad
