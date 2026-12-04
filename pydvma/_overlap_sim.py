@@ -44,15 +44,14 @@ def _goe_block(rng):
 def natural_frequencies(n, f_lo, f_hi, spacing, rng):
     """Draw natural frequencies with mean density ``n`` per Hz.
 
+    Returns the sorted frequencies in Hz inside ``[f_lo, f_hi]``.
+
     Args:
         n: mean modal density in modes per Hz.
         f_lo: lower edge of the range in Hz.
         f_hi: upper edge of the range in Hz.
         spacing: one of ``SPACINGS``.
         rng: a ``numpy.random.Generator``.
-
-    Returns:
-        Sorted array of frequencies in Hz inside ``[f_lo, f_hi]``.
     """
     if spacing not in SPACINGS:
         raise ValueError(f"spacing must be one of {SPACINGS}, got {spacing!r}")
@@ -88,15 +87,15 @@ def _shape_factor(count, shapes, rng):
 def modal_constants(count, kind, shapes, rng):
     """Draw real modal constants (mass-normalised residues).
 
+    Returns an array of ``count`` constants. Point constants are
+    non-negative with mean 1 in expectation; transfer constants have either
+    sign.
+
     Args:
         count: number of modes.
         kind: ``'point'`` gives u squared; ``'transfer'`` gives u times v.
         shapes: one of ``SHAPES``, the distribution of the mode shape u.
         rng: a ``numpy.random.Generator``.
-
-    Returns:
-        Array of ``count`` constants. Point constants are non-negative with
-        mean 1 in expectation; transfer constants have either sign.
     """
     if kind not in ('point', 'transfer'):
         raise ValueError(f"kind must be 'point' or 'transfer', got {kind!r}")
@@ -110,6 +109,9 @@ def synthetic_frf(n, eta, f_range, df, *, spacing='wl', shapes='gaussian',
                   kind='point', mass=1.0, margin=0.25, rng=None):
     """Build a synthetic mobility FRF.
 
+    Returns the frequency axis in Hz, ``arange(f_lo, f_hi, df)``, followed
+    by the complex mobility on that axis in (m/s)/N, as two arrays.
+
     Args:
         n: mean modal density in modes per Hz.
         eta: loss factor (2 zeta), common to every mode.
@@ -121,10 +123,6 @@ def synthetic_frf(n, eta, f_range, df, *, spacing='wl', shapes='gaussian',
         mass: total mass, in kg.
         margin: fraction of the range added each side for out-of-band modes.
         rng: a ``numpy.random.Generator``, or None for a fresh one.
-
-    Returns:
-        Tuple ``(f, Y)``: ``f = arange(f_lo, f_hi, df)`` in Hz and the
-        complex mobility ``Y`` in (m/s)/N.
     """
     rng = np.random.default_rng() if rng is None else rng
     f_lo, f_hi = f_range
