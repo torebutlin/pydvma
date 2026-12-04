@@ -1039,6 +1039,8 @@ def _pool(lines, line_stats, fc, f_lo, f_hi, spacing, bands, alpha, tables):
             pool.reason[k] = '; '.join(filter(None, (note, max(reasons, key=reasons.count))))
             if regime == 'under-resolved' and st is not None:
                 pool.eta[k] = st.w_hz / c
+                if counted:
+                    _from_peaks(pool, k, c, count, len(counted) * B)
     return pool, pooled_stats, lower_bound
 
 
@@ -1158,7 +1160,9 @@ def estimate_overlap(tf_data, channel=0, *, measurement_type='acc', frf_kind='au
       them, or with a 'separate' majority, the band is 'separate' (or
       'empty') as for one line, with ``n`` from the peaks of all the lines,
       ``sum(count)/(n_lines*B)``, and the interval
-      ``(sum(count) -/+ sqrt(sum(count)))/(n_lines*B)``;
+      ``(sum(count) -/+ sqrt(sum(count)))/(n_lines*B)``, ``n_lines`` the
+      lines whose peaks were counted (the fitted count when the peaks are
+      fewer than ``MIN_PEAKS``, as for one line);
     - with at least 3 lines in the band, the median ``r`` is read off the
       table's median curve alone (as ``invert_m`` reads it), both in the
       fixed point and for ``m``; the 16th and 84th percentile curves
@@ -1172,14 +1176,20 @@ def estimate_overlap(tf_data, channel=0, *, measurement_type='acc', frf_kind='au
       a lower bound; a pooled median on the flat part makes ``m`` a lower
       bound equal to the 16th percentile (the largest tabulated m when that
       is inf too). The interval is widened to hold ``m``. ``w``, and so
-      ``eta`` and ``R``, are held at their pooled values in the draws, so
-      ``eta`` keeps the table's interval: refitting the width and solving
-      ``eta`` in every draw cost about 3 s more on eight lines, and held
-      the truth about as often. With fewer than 3 lines the median ``r`` is
-      inverted as one line's (``invert_m``), with the tables' interval; so
-      is route 3's ``m_reim`` from the median ``s``;
-    - an 'under-resolved' majority gives ``eta = w/f_c`` and no headline
-      values; an 'empty' or 'noise' majority none;
+      ``eta`` and ``R``, are held at their pooled values in the draws
+      (refitting the width and solving ``eta`` in every draw cost about 3 s
+      more on eight lines, and held the truth about as often). So the
+      pooled ``eta_lo`` and ``eta_hi`` are the table interval of the pooled
+      fit (rule 6 with the 84th and 16th width-bias percentiles), and the
+      pooled ``m`` interval leaves out ``eta``'s uncertainty: it is the
+      spread over the lines alone. With fewer than 3 lines the median ``r``
+      is inverted as one line's (``invert_m``), with the tables' interval;
+      so is route 3's ``m_reim`` from the median ``s``;
+    - an 'under-resolved' majority gives the raw ``eta = w/f_c`` with no
+      interval, and ``n`` and ``m = n*eta*f_c`` from the peaks of the lines
+      as a 'separate' majority does (``m_lo``, ``m_hi`` NaN, as ``eta`` has
+      no interval); an 'empty' or 'noise' majority gives no headline
+      values;
     - the mass uses the pooled ``n`` and ``Y_dir`` when the lines share one
       TF unit and one measured-as type. The per-line fields
       (``kind_fraction``, ``suggested_type``, ``snr_db``, ``eta_decay``,

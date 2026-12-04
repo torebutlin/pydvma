@@ -355,6 +355,23 @@ def test_pooled_transfer_reads_the_median_r():                          # R40
         if g == 'statistical' and np.isinf(pool.m_hi[i]):
             assert pool.m_lower_bound[i]
 
+def test_pooled_under_resolved_band_counts_peaks():                     # fix round 1
+    f, Y = ov.synthetic_frf(0.1, 0.01, (500, 8000), 4.0, rng=np.random.default_rng(2))
+    one = ov.estimate_overlap(_tf(f, Y), measurement_type='vel').lines[0]
+    res = ov.estimate_overlap([(_tf(f, Y), 0)] * 3, measurement_type='vel', pooled=True)
+    pool = res.pooled
+    coarse = [i for i, g in enumerate(one.regime) if g == 'under-resolved']
+    assert coarse
+    for i in coarse:
+        total, B = 3 * one.peak_count[i], res.f_hi[i] - res.f_lo[i]
+        assert pool.regime[i] == 'under-resolved' and pool.n_route[i] == one.n_route[i] == 'peaks'
+        assert pool.n[i] == pytest.approx(one.n[i])
+        assert pool.n_lo[i] == pytest.approx((total - np.sqrt(total)) / (3 * B))
+        assert pool.n_hi[i] == pytest.approx((total + np.sqrt(total)) / (3 * B))
+        assert np.isfinite(pool.m[i]) and pool.m[i] == pytest.approx(one.m[i])
+        assert pool.eta[i] == pytest.approx(one.eta[i])
+        assert np.isnan(pool.eta_lo[i]) and np.isnan(pool.eta_hi[i])
+
 def test_evidence_for_pooled():
     fn = np.arange(600, 7900, 10.0)
     md = _modal(fn, np.full(fn.size, 0.005), np.ones(fn.size))
