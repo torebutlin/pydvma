@@ -5,6 +5,7 @@ import pytest
 
 from pydvma import _overlap_stats as st
 from pydvma._overlap_sim import synthetic_frf
+from pydvma._overlap_stats import band_statistics
 
 
 def test_to_mobility_each_type():
@@ -70,3 +71,46 @@ def test_suggest_measurement_type_from_point_frf():   # Review Focus 5
     assert st.suggest_measurement_type(1j*w*Y) == 'acc'
     assert st.suggest_measurement_type(Y/(1j*w)) == 'dsp'
     assert st.detect_kind(st.to_mobility(f, Y, 'acc'))[0] == 'transfer'
+
+
+def _rows(f, lo, hi):
+    return int(np.searchsorted(f, lo)), int(np.searchsorted(f, hi))
+
+
+@pytest.mark.xfail(strict=True, reason=(
+    "raw correlation width is biased low at these band widths (seed 7: "
+    "0.60 and 0.36 of eta*f; medians over seeds 0-19: 0.65 and 0.36); "
+    "the calibration table's eta-bias corrects it"))
+def test_correlation_width_isolated_and_overlapping():
+    for n, eta in [(0.02, 0.004), (0.25, 0.02)]:     # m = n·η·f ≈ 0.24 and 15 at 3 kHz
+        f, Y = synthetic_frf(n, eta, (2000, 4500), 0.5, rng=np.random.default_rng(7))
+        i0, i1 = _rows(f, 2673, 3367)                 # third octave at 3 kHz
+        b = band_statistics(f, Y, i0, i1, 2**(1/3), 'point')
+        assert b.w_hz == pytest.approx(eta * 3000, rel=0.25)
+        assert b.hw_bins == pytest.approx(b.w_hz / 0.5)
+
+
+def test_point_variance_follows_wl_at_moderate_overlap():
+    rs = []
+    for seed in range(20):
+        f, Y = synthetic_frf(0.1, 0.01, (2000, 4500), 1.0, rng=np.random.default_rng(seed))
+        i0, i1 = _rows(f, 2673, 3367)
+        rs.append(band_statistics(f, Y, i0, i1, 2**(1/3), 'point').r)
+    m = 0.1 * 0.01 * 3000                             # 3.0
+    assert np.median(rs) * np.pi * m == pytest.approx(1.8, rel=0.3)   # spike: C ≈ 1.8 (GOE, Gaussian)
+
+
+def test_transfer_variance_tends_to_one():
+    f, Y = synthetic_frf(1.0, 0.005, (2000, 4500), 0.5, kind='transfer',
+                         rng=np.random.default_rng(8))   # m = 15, R ≈ 46
+    i0, i1 = _rows(f, 2673, 3367)
+    b = band_statistics(f, Y, i0, i1, 2**(1/3), 'transfer')
+    assert b.r == pytest.approx(1.0, abs=0.3) and np.isnan(b.s)
+
+
+def test_peaks_counted_at_low_overlap():
+    f, Y = synthetic_frf(0.02, 0.002, (2000, 4500), 0.25, spacing='even',
+                         rng=np.random.default_rng(9))
+    i0, i1 = _rows(f, 2673, 3367)
+    b = band_statistics(f, Y, i0, i1, 2**(1/3), 'point')
+    assert len(b.peaks) == pytest.approx(0.02 * 694, abs=2)

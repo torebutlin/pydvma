@@ -7,9 +7,25 @@ sliding direct-field (locally averaged) response of Woodhouse & Langley
 (2012), Acta Acustica united with Acustica 98, 611, Eq. 7, and detection
 of whether an FRF is a point FRF.
 
+It also holds the per-band statistics (``band_statistics``) that the
+estimator and the calibration-table generator share, so a table always
+describes the estimator that reads it:
+
+- the fluctuation variance ``r`` (Woodhouse & Langley 2012, Eqs 17-19)
+  and the Re+Im statistic ``s`` (their Eqs 10 and 16);
+- the correlation width ``w``: the half-width of a Lorentzian fitted to
+  the frequency autocorrelation of ``|Y|^2`` (Schroeder 1962, J. Acoust.
+  Soc. Am. 34, 1819), about ``eta*f`` for isolated and for overlapping
+  modes;
+- a count of prominent maxima of ``|Y|``.
+
 Units: f in Hz, omega = 2*pi*f. Mobility is (m/s)/N.
 """
+from dataclasses import dataclass, field
+
 import numpy as np
+from scipy.optimize import least_squares
+from scipy.signal import find_peaks
 
 ESTIMATOR_VERSION = '1'
 _POINT_FRACTION = 0.9      # fraction of Re Y > 0 that calls a point FRF
@@ -163,3 +179,191 @@ def suggest_measurement_type(H):
     if np.mean(H.imag < 0) >= _POINT_FRACTION:
         return 'dsp'
     return None
+
+
+PEAK_PROMINENCE = 0.03
+"""Prominence a maximum of ``|Y|`` needs to count as a peak, as a fraction of
+the local rms ``sqrt(P)`` at the maximum (-30 dB).
+
+A mode with modal constant ``A`` peaks at about ``A*sqrt(2/(3*pi*m))*sqrt(P)``
+at low overlap ``m`` (Gaussian shapes), so the weak modes of a Gaussian
+ensemble sit far below the local rms. In noise-free synthetic FRFs at
+m = 0.12, 7.5 % of all maxima have a prominence under 0.03, 5.6 % under
+0.02 and 10.6 % under 0.05; lowering the threshold towards zero finds at
+most about one more peak per band. The cost of a low threshold is noise:
+maxima of a white noise floor in the troughs pass it. At m = 0.12 the count
+stays clean only when the band's mean ``|Y|^2`` is 45-50 dB above the noise
+floor; at 40 dB it is still about 2.5 times too high.
+"""
+_RHO_HALF = 0.5          # rho level that defines the starting width w0
+_MIN_LAGS = 10           # fewest lags fitted
+_LAGS_PER_W0 = 10        # lags fitted per starting width, before the cap
+_MAX_LAG_FRACTION = 4    # at most n_bins // 4 lags
+
+
+@dataclass
+class BandStats:
+    """Statistics of one frequency band of a mobility.
+
+    Every statistic uses the band's rows after the bins where ``Y``, ``D``
+    or ``P`` is not finite, or ``P`` is zero, are dropped. ``peaks``
+    indexes those kept rows, not the full frequency axis.
+
+    Attributes:
+        n_bins: number of kept rows.
+        r: fluctuation variance. Point: ``mean((Re Y - Re D)^2) / mean(Re D)^2``. Transfer: ``mean((|Y|^2 - P)^2) / mean(P)^2``.
+        s: Re+Im statistic, point only: ``mean(|Y - D|^2) / mean(Re D)^2``. NaN for a transfer FRF.
+        w_hz: correlation width in Hz, the half-width of the Lorentzian fitted to ``rho``.
+        hw_bins: ``w_hz`` in frequency bins.
+        lags_hz: the fitted lags in Hz, ``1..L`` bins.
+        rho: the normalised autocorrelation of ``|Y|^2/P - 1`` at ``lags_hz``.
+        rho_fit: the fitted Lorentzian ``a / (1 + (lag/w)^2)`` at ``lags_hz``.
+        Y_dir: the band mean of the sliding direct field ``D``.
+        y2_mean: the band mean of the sliding mean ``P`` of ``|Y|^2``.
+        peaks: indices into the kept band rows of the counted maxima of ``|Y|``.
+    """
+    n_bins: int
+    r: float
+    s: float
+    w_hz: float
+    hw_bins: float
+    lags_hz: np.ndarray = field(repr=False)
+    rho: np.ndarray = field(repr=False)
+    rho_fit: np.ndarray = field(repr=False)
+    Y_dir: complex
+    y2_mean: float
+    peaks: np.ndarray = field(repr=False)
+
+
+def _autocorrelation(x):
+    """Biased normalised autocorrelation of ``x`` at lags ``0..len(x)-1``, by FFT."""
+    N = x.size
+    nfft = 1 << int(np.ceil(np.log2(max(2 * N - 1, 1))))
+    X = np.fft.rfft(x, nfft)
+    c = np.fft.irfft(X.real**2 + X.imag**2, nfft)[:N] / N
+    if not c[0] > 0:
+        return np.full(N, np.nan)
+    return c / c[0]
+
+
+def _lorentzian(lags, a, w):
+    """The fitted correlation shape ``a / (1 + (lag/w)^2)``."""
+    return a / (1.0 + (lags / w) ** 2)
+
+
+def _fit_width(lags_hz, rho, w0):
+    """Fit ``a / (1 + (lag/w)^2)`` to ``rho`` with a free amplitude.
+
+    Returns ``(w, a)``, NaN when there is nothing to fit.
+    """
+    good = np.isfinite(rho)
+    lags_hz, rho = lags_hz[good], rho[good]
+    if lags_hz.size < 2 or not (np.isfinite(w0) and w0 > 0):
+        return float('nan'), float('nan')
+    a0 = 1.0
+
+    def res(p):
+        return _lorentzian(lags_hz, p[0], np.exp(p[1])) - rho
+
+    def jac(p):
+        w = np.exp(p[1])
+        q = 1.0 / (1.0 + (lags_hz / w) ** 2)
+        # d/d(ln w) of a*q = a * q^2 * 2 (lag/w)^2
+        return np.column_stack([q, 2.0 * p[0] * q * q * (lags_hz / w) ** 2])
+
+    sol = least_squares(res, [a0, np.log(w0)], jac=jac, method='lm')
+    return float(np.exp(sol.x[1])), float(sol.x[0])
+
+
+def band_statistics(f: np.ndarray, Y: np.ndarray, i0: int, i1: int, ratio: float,
+                    kind: str) -> BandStats:
+    """Statistics of a mobility over one band of rows.
+
+    The direct field ``D`` and the local power ``P`` are the sliding
+    Hann-weighted means (``sliding_hann_mean``) of ``Y`` and ``|Y|^2``
+    over a window of the band's own frequency ``ratio``. Bins where ``Y``,
+    ``D`` or ``P`` is not finite, or ``P`` is zero, are dropped from every
+    statistic.
+
+    The correlation width comes from ``x = |Y|^2/P - 1``; ``P`` is its only
+    detrend (no further mean is removed). ``x`` is placed on the band's
+    uniform grid with dropped bins as zero, so lags stay in Hz. Its biased
+    autocorrelation (by FFT), normalised at lag 0, is fitted over lags
+    ``1..L`` bins (never lag 0, where noise piles up) by
+    ``a / (1 + (lag/w)^2)`` with a free amplitude ``a``, by
+    ``scipy.optimize.least_squares`` starting at ``w0``, the first lag
+    where the autocorrelation falls below 0.5, and
+    ``L = min(n_bins // 4, max(10, 10*w0/df))``. The raw ``w`` is biased
+    low when the band holds few correlation widths; the calibration tables
+    carry that bias.
+
+    Peaks are the maxima of ``|Y|`` (``scipy.signal.find_peaks``) whose
+    prominence exceeds ``PEAK_PROMINENCE * sqrt(P)``.
+
+    Returns a ``BandStats``.
+
+    Args:
+        f: uniform frequency axis in Hz.
+        Y: complex mobility on ``f``.
+        i0: first row of the band.
+        i1: one past the last row of the band.
+        ratio: ratio of the band's upper to lower edge, the sliding window.
+        kind: 'point' or 'transfer'.
+
+    Raises:
+        ValueError: ``kind`` is not 'point' or 'transfer'.
+    """
+    if kind not in ('point', 'transfer'):
+        raise ValueError(f"kind must be 'point' or 'transfer', got {kind!r}")
+    f = np.asarray(f, dtype=float)
+    Y = np.asarray(Y, dtype=complex)
+    i0, i1 = int(i0), int(i1)
+    nan = float('nan')
+    df = (f[i1 - 1] - f[i0]) / (i1 - 1 - i0) if i1 - i0 >= 2 else nan
+    D = sliding_hann_mean(f, Y, ratio, i0, i1)
+    P = sliding_hann_mean(f, np.abs(Y) ** 2, ratio, i0, i1)
+    Yb = Y[i0:i1]
+    keep = np.isfinite(Yb) & np.isfinite(D) & np.isfinite(P) & (P > 0)
+    pos = np.flatnonzero(keep)
+    Yb, D, P = Yb[keep], D[keep], P[keep]
+    n = int(pos.size)
+    empty = np.zeros(0)
+    if n == 0:
+        return BandStats(0, nan, nan, nan, nan, empty, empty, empty,
+                         complex(nan, nan), nan, np.zeros(0, dtype=int))
+    y2 = Yb.real ** 2 + Yb.imag ** 2
+    y2_mean = float(np.mean(P))
+    Y_dir = complex(np.mean(D))
+    with np.errstate(divide='ignore', invalid='ignore'):
+        if kind == 'point':
+            den = np.mean(D.real) ** 2
+            r = float(np.mean((Yb.real - D.real) ** 2) / den)
+            s = float(np.mean(np.abs(Yb - D) ** 2) / den)
+        else:
+            r = float(np.mean((y2 - P) ** 2) / y2_mean ** 2)
+            s = nan
+
+    # correlation width
+    x = y2 / P - 1.0
+    grid = np.zeros(pos[-1] - pos[0] + 1)
+    grid[pos - pos[0]] = x
+    rho_all = _autocorrelation(grid)
+    L_cap = n // _MAX_LAG_FRACTION
+    below = np.flatnonzero(rho_all[1:] < _RHO_HALF)
+    k0 = int(below[0]) + 1 if below.size else L_cap
+    L = int(min(L_cap, max(_MIN_LAGS, _LAGS_PER_W0 * k0)))
+    L = min(L, rho_all.size - 1)
+    if L >= 1 and np.isfinite(df):
+        k = np.arange(1, L + 1)
+        lags_hz = k * df
+        rho = rho_all[1:L + 1]
+        w_hz, a = _fit_width(lags_hz, rho, k0 * df)
+        rho_fit = _lorentzian(lags_hz, a, w_hz) if np.isfinite(w_hz) else np.full(L, nan)
+    else:
+        lags_hz = rho = rho_fit = empty
+        w_hz = nan
+    hw_bins = w_hz / df
+
+    peaks, _ = find_peaks(np.abs(Yb), prominence=PEAK_PROMINENCE * np.sqrt(P))
+    return BandStats(n, r, s, float(w_hz), float(hw_bins), lags_hz, rho, rho_fit,
+                     Y_dir, y2_mean, peaks)
