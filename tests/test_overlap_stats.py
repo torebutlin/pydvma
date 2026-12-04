@@ -194,3 +194,12 @@ def test_known_noise_floor_raises_the_peak_prominence():
     floor = band_statistics(f, Y, i0, i1, 2**(1/3), 'point', noise_Y2=np.full(f.size, level**2))
     assert 0 < len(floor.peaks) < len(base.peaks) and set(floor.peaks) <= set(base.peaks)
     assert np.all(peak_prominences(absY, floor.peaks)[0] > 3 * level)
+
+
+def test_band_snr_on_the_kept_rows_through_the_same_window():
+    f, Y = synthetic_frf(0.1, 0.01, (2000, 4500), 0.5, rng=np.random.default_rng(4))
+    i0, i1 = _rows(f, 2673, 3367)
+    n, snr = st.band_snr(f, Y, np.abs(Y) ** 2 / 100, i0, i1, 2**(1/3))
+    assert n == band_statistics(f, Y, i0, i1, 2**(1/3), 'point').n_bins
+    assert snr == pytest.approx(20.0, abs=1e-9)
+    assert np.isnan(st.band_snr(f, Y, None, i0, i1, 2**(1/3))[1])

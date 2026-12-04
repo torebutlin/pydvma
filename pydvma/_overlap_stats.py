@@ -17,7 +17,8 @@ describes the estimator that reads it:
   the frequency autocorrelation of ``|Y|^2`` (Schroeder 1962, J. Acoust.
   Soc. Am. 34, 1819), about ``eta*f`` for isolated and for overlapping
   modes;
-- a count of prominent maxima of ``|Y|``.
+- a count of prominent maxima of ``|Y|``;
+- the band's signal to noise against a known noise floor (``band_snr``).
 
 Units: f in Hz, omega = 2*pi*f. Mobility is (m/s)/N.
 """
@@ -301,6 +302,54 @@ def _fit_width(lags_hz, rho, w0, min_amp=_MIN_FIT_AMP):
     return w, a
 
 
+def _band_fields(f, Y, i0, i1, ratio):
+    """The sliding means ``D`` of ``Y`` and ``P`` of ``|Y|^2`` over rows ``i0:i1``, and
+    the mask of the rows every band statistic keeps: ``Y``, ``D`` and ``P`` finite,
+    ``P > 0``."""
+    D = sliding_hann_mean(f, Y, ratio, i0, i1)
+    P = sliding_hann_mean(f, np.abs(Y) ** 2, ratio, i0, i1)
+    keep = np.isfinite(Y[i0:i1]) & np.isfinite(D) & np.isfinite(P) & (P > 0)
+    return D, P, keep
+
+
+def band_snr(f: np.ndarray, Y: np.ndarray, noise_Y2: np.ndarray | None, i0: int, i1: int,
+             ratio: float) -> tuple[int, float]:
+    """Signal to noise of one band of a mobility, on the rows ``band_statistics`` keeps.
+
+    The noise floor goes through the same sliding Hann mean as ``|Y|^2``
+    (``sliding_hann_mean``, window ``ratio``), so a spike just outside the
+    band, which both windows reach, weighs on both alike. The band means of
+    the two are taken over the kept rows where the noise's sliding mean is
+    finite.
+
+    Returns ``(n_bins, snr_db)``: the number of kept rows (``BandStats.n_bins``)
+    and ``10*log10`` of the band mean of ``P`` over the band mean of the
+    noise's sliding mean. ``snr_db`` is NaN when ``noise_Y2`` is None or no
+    row has both.
+
+    Args:
+        f: uniform frequency axis in Hz.
+        Y: complex mobility on ``f``.
+        noise_Y2: the noise floor of ``|Y|^2`` on ``f``, or None.
+        i0: first row of the band.
+        i1: one past the last row of the band.
+        ratio: ratio of the band's upper to lower edge, the sliding window.
+    """
+    f = np.asarray(f, dtype=float)
+    Y = np.asarray(Y, dtype=complex)
+    i0, i1 = int(i0), int(i1)
+    _, P, keep = _band_fields(f, Y, i0, i1, ratio)
+    n = int(np.count_nonzero(keep))
+    if noise_Y2 is None or n == 0:
+        return n, float('nan')
+    Pn = sliding_hann_mean(f, np.asarray(noise_Y2, dtype=float), ratio, i0, i1)
+    rows = keep & np.isfinite(Pn)
+    if not rows.any():
+        return n, float('nan')
+    with np.errstate(divide='ignore', over='ignore', invalid='ignore'):
+        return n, float(10 * np.log10(np.mean(P[rows]) / np.mean(Pn[rows])))
+
+
 def band_statistics(f: np.ndarray, Y: np.ndarray, i0: int, i1: int, ratio: float,
                     kind: str, noise_Y2: np.ndarray | None = None) -> BandStats:
     """Statistics of a mobility over one band of rows.
@@ -360,10 +409,8 @@ def band_statistics(f: np.ndarray, Y: np.ndarray, i0: int, i1: int, ratio: float
     i0, i1 = int(i0), int(i1)
     nan = float('nan')
     df = (f[i1 - 1] - f[i0]) / (i1 - 1 - i0) if i1 - i0 >= 2 else nan
-    D = sliding_hann_mean(f, Y, ratio, i0, i1)
-    P = sliding_hann_mean(f, np.abs(Y) ** 2, ratio, i0, i1)
+    D, P, keep = _band_fields(f, Y, i0, i1, ratio)
     Yb = Y[i0:i1]
-    keep = np.isfinite(Yb) & np.isfinite(D) & np.isfinite(P) & (P > 0)
     pos = np.flatnonzero(keep)
     Yb, D, P = Yb[keep], D[keep], P[keep]
     n = int(pos.size)

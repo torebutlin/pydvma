@@ -94,10 +94,15 @@ def test_motion_per_newton(unit, expect):                              # Review 
     assert (np.isnan(scale) if expect[1] is None else scale == pytest.approx(expect[1]))
 
 def test_mass_from_calibrated_point_frf():
-    f, Y = ov.synthetic_frf(0.1, 0.01, (500, 8000), 0.5, mass=3.0, rng=np.random.default_rng(7))
-    line = ov.estimate_overlap(_tf(f, Y, units=['(m/s)/N']), measurement_type='vel').lines[0]
-    ok = [i for i, g in enumerate(line.regime) if g == 'statistical']
-    assert ok and np.nanmedian(line.M[ok]) == pytest.approx(3.0, rel=0.3)
+    per_seed = []                                   # each seed's median M over its statistical bands
+    for seed in range(1, 11):
+        f, Y = ov.synthetic_frf(0.1, 0.01, (500, 8000), 0.5, mass=3.0,
+                                rng=np.random.default_rng(seed))
+        line = ov.estimate_overlap(_tf(f, Y, units=['(m/s)/N']), measurement_type='vel').lines[0]
+        ok = [i for i, g in enumerate(line.regime) if g == 'statistical']
+        assert ok
+        per_seed.append(np.nanmedian(line.M[ok]))
+    assert np.median(per_seed) == pytest.approx(3.0, rel=0.3)
 
 def test_mass_refused_with_reasons():
     f, Y = ov.synthetic_frf(0.1, 0.01, (500, 8000), 0.5, rng=np.random.default_rng(8))
@@ -111,7 +116,8 @@ def test_reim_route_agrees_with_variance_route():
     ok = [i for i, g in enumerate(line.regime) if g == 'statistical']
     assert all(line.m_reim_lo[i] <= line.m_var_hi[i] and line.m_var_lo[i] <= line.m_reim_hi[i] for i in ok)
 
-def test_noise_gate_from_time_record():
+def _hammer_record():
+    """A velocity point FRF hit by a 1 ms hammer, with noise: its TimeData and one-frame TF."""
     from pydvma import analysis
     fs, T = 20000.0, 2.0
     N = int(fs * T); df = 1 / T
@@ -122,7 +128,10 @@ def test_noise_gate_from_time_record():
     resp = np.convolve(force, h)[:N] / fs
     resp += 1e-3 * np.abs(resp).max() * np.random.default_rng(15).standard_normal(N)
     td = ds.TimeData(t, np.column_stack([force, resp]), options.MySettings(fs=fs, channels=2))
-    tf = analysis.calculate_tf(td, ch_in=0, window=None)
+    return td, analysis.calculate_tf(td, ch_in=0, window=None)
+
+def test_noise_gate_from_time_record():
+    td, tf = _hammer_record()
     res = ov.estimate_overlap(tf, measurement_type='vel', time_data=td, f_range=(300, 9000))
     line = res.lines[0]
     k500 = int(np.argmin(np.abs(res.fc - 500)))
@@ -154,3 +163,14 @@ def test_time_data_list_must_align_with_lines():
     f, Y = ov.synthetic_frf(0.1, 0.01, (500, 8000), 0.5, rng=np.random.default_rng(11))
     with pytest.raises(ValueError, match='2 records for 1 lines'):
         ov.estimate_overlap(_tf(f, Y), measurement_type='vel', time_data=[None, None])
+
+def test_kind_is_decided_on_the_bands_with_signal():
+    td, tf = _hammer_record()               # noise above 2 kHz has Re Y of either sign
+    for mtype in ('vel', 'auto'):
+        res = ov.estimate_overlap(tf, measurement_type=mtype, time_data=td, f_range=(300, 9000))
+        line = res.lines[0]
+        assert line.kind == 'point' and line.measurement_type == 'vel'
+        ok = [i for i, g in enumerate(line.regime) if g == 'statistical']
+        assert any(np.isfinite(line.m_reim[i]) for i in ok)
+        k2500 = int(np.argmin(np.abs(res.fc - 2500)))   # next to the force's 2 kHz zero
+        assert line.regime[k2500] == 'noise' and line.snr_db[k2500] < ov.NOISE_MARGIN_DB

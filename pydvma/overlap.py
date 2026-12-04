@@ -70,7 +70,7 @@ from . import acoustics
 from .analysis import DECAY_TAIL_FRACTION
 from ._overlap_calib import BAND_RATIOS, _table, eta_bias, invert_m, load_tables
 from ._overlap_sim import SPACINGS, synthetic_frf
-from ._overlap_stats import (ESTIMATOR_VERSION, band_statistics, detect_kind,
+from ._overlap_stats import (ESTIMATOR_VERSION, band_snr, band_statistics, detect_kind,
                              suggest_measurement_type, to_mobility)
 
 MIN_BAND_BINS = 32
@@ -157,7 +157,7 @@ class LineResult:
     Attributes:
         label: the line's name, ``test_name`` or ``'line <i>'``, with ``' ch<k>'`` for a multi-column TfData.
         kind: 'point' or 'transfer', the kind the statistics and tables use.
-        kind_fraction: fraction of finite bins in the band range with ``Re Y > 0``, before any flip.
+        kind_fraction: fraction of finite bins with ``Re Y > 0``, before any flip, over the band range outside 'noise' bands.
         polarity_flipped: True when the line read as a point FRF of reversed polarity and ``Y`` was negated.
         measurement_type: what the FRF measures, 'acc', 'vel' or 'dsp', as used.
         suggested_type: the measured-as type a point FRF's signs suggest, or None.
@@ -199,7 +199,7 @@ class LineResult:
         Y_dir: band mean of the sliding direct field, complex.
         r: fluctuation variance statistic of ``band_statistics``.
         s: Re+Im statistic of ``band_statistics`` (point FRF only).
-        snr_db: band mean ``|Y|^2`` over the noise floor from the time record, in dB.
+        snr_db: band mean of the sliding mean of ``|Y|^2`` over that of the time record's noise floor, in dB (``band_snr``).
         alpha_fit: mode-shape kurtosis suggested by the fitted modes.
         alpha_fit_lo: lower end of ``alpha_fit``'s interval.
         alpha_fit_hi: upper end of ``alpha_fit``'s interval.
@@ -549,33 +549,60 @@ def _usable_coherence(tf, ch):
     return c if np.any(finite < _COHERENCE_ONE) else None
 
 
-def _noise_gate(line, k, y2_mean, Y, noise_Y2, coherence, i0, i1):
-    """Set band ``k``'s ``snr_db`` and return why it is 'noise' ('' when it is not)."""
-    why = []
-    if noise_Y2 is not None:
-        nb = noise_Y2[i0:i1]
-        nb = nb[np.isfinite(nb) & np.isfinite(Y[i0:i1])]
-        if nb.size:
-            with np.errstate(divide='ignore', over='ignore', invalid='ignore'):
-                line.snr_db[k] = 10 * np.log10(y2_mean / np.mean(nb))
-            if line.snr_db[k] < NOISE_MARGIN_DB:
-                why.append(f"within {NOISE_MARGIN_DB:g} dB of the record's noise floor")
-    if coherence is not None:
-        cb = coherence[i0:i1]
-        cb = cb[np.isfinite(cb)]
-        if cb.size and np.median(cb) < COHERENCE_MIN:
-            why.append(f'coherence below {COHERENCE_MIN:g}')
-    return '; '.join(why)
+def _noise_gates(f, Y, noise_Y2, coherence, rows, ratio):
+    """``snr_db`` per band (``band_snr``) and why each band is 'noise' ('' when it is not).
+
+    Only bands with at least ``MIN_BAND_BINS`` kept rows are gated (the rest
+    are 'empty' first). Neither gate depends on the FRF's kind or polarity.
+    """
+    snr = np.full(len(rows), np.nan)
+    why = [''] * len(rows)
+    if noise_Y2 is None and coherence is None:
+        return snr, why
+    for k, (i0, i1) in enumerate(rows):
+        n, snr_db = band_snr(f, Y, noise_Y2, i0, i1, ratio)
+        if n < MIN_BAND_BINS:
+            continue
+        snr[k] = snr_db
+        reasons = []
+        if snr_db < NOISE_MARGIN_DB:
+            reasons.append(f"within {NOISE_MARGIN_DB:g} dB of the record's noise floor")
+        if coherence is not None:
+            cb = coherence[i0:i1]
+            cb = cb[np.isfinite(cb)]
+            if cb.size and np.median(cb) < COHERENCE_MIN:
+                reasons.append(f'coherence below {COHERENCE_MIN:g}')
+        why[k] = '; '.join(reasons)
+    return snr, why
+
+
+def _signal_bins(sel, rows, why):
+    """The in-range bins ``sel`` outside the rows of 'noise' bands; all of ``sel`` when
+    no band is 'noise' or no bin is left."""
+    if not any(why):
+        return sel
+    use = sel.copy()
+    for (i0, i1), reason in zip(rows, why):
+        if reason:
+            use[i0:i1] = False
+    return use if use.any() else sel
+
+
+def _resolve_type(suggested, frf_kind):
+    """The measured-as type 'auto' resolves to: the suggested one, else 'acc'."""
+    return suggested if suggested is not None and frf_kind != 'transfer' else 'acc'
 
 
 def _estimate_line(line, f, Y, rows, fc, f_lo, f_hi, kind, spacing, bands, alpha, tables,
-                   noise_Y2=None, coherence=None):
+                   noise_Y2=None, noise_why=None, gated=False):
     """Fill ``line``'s per-band values: statistics, regime, routes 1 to 4, headline values.
 
-    ``noise_Y2`` is the noise floor of ``|Y|^2`` from a time record and
-    ``coherence`` a usable coherence column, each None when there is none.
+    ``noise_Y2`` is the noise floor of ``|Y|^2`` from a time record (None
+    without one), ``noise_why`` the gates' reason per band (``_noise_gates``)
+    and ``gated`` True when a time record or a usable coherence was there to
+    gate with.
     """
-    gated = noise_Y2 is not None or coherence is not None
+    noise_why = noise_why or [''] * len(rows)
     ratio = BAND_RATIOS[bands]
     R_min, R_max = tables['R_grid'][0], tables['R_grid'][-1]
     for k, (i0, i1) in enumerate(rows):
@@ -590,9 +617,8 @@ def _estimate_line(line, f, Y, rows, fc, f_lo, f_hi, kind, spacing, bands, alpha
         if line.n_bins[k] < MIN_BAND_BINS:
             line.regime[k], line.reason[k] = 'empty', f'too few bins ({line.n_bins[k]} < {MIN_BAND_BINS})'
             continue
-        noise = _noise_gate(line, k, st.y2_mean, Y, noise_Y2, coherence, i0, i1)
-        if noise:
-            line.regime[k], line.reason[k] = 'noise', noise
+        if noise_why[k]:
+            line.regime[k], line.reason[k] = 'noise', noise_why[k]
             continue
         if not np.isfinite(st.w_hz):
             line.regime[k] = 'empty'
@@ -727,11 +753,17 @@ def estimate_overlap(tf_data, channel=0, *, measurement_type='acc', frf_kind='au
     """Estimate loss factor, modal overlap and modal density band by band.
 
     Each line's FRF column is multiplied by its ``channel_cal_factors``
-    entry, as displayed, converted to mobility (``to_mobility``), and its
-    kind decided on the bins of the band range: a point FRF has
-    ``Re Y > 0`` on at least ``POINT_FRACTION`` of them; one with ``Re Y > 0``
-    on at most ``1 - POINT_FRACTION`` is a point FRF of reversed polarity
-    and is negated. Non-finite bins are dropped from every statistic.
+    entry, as displayed, and converted to mobility (``to_mobility``). The
+    noise gates (rule 2 below) run first, since neither depends on the kind.
+    The kind is then decided on the finite bins of the band range outside
+    'noise' bands (all of the band range when no band, or every band, is
+    'noise'): a point FRF has ``Re Y > 0`` on at least ``POINT_FRACTION`` of
+    them; one with ``Re Y > 0`` on at most ``1 - POINT_FRACTION`` is a
+    point FRF of reversed polarity and is negated. The 'auto' type is
+    suggested from the same bins: the gates first run with the type the
+    whole band range suggests, and run again when the bins outside 'noise'
+    bands suggest another. Non-finite bins are dropped from every
+    statistic.
 
     The bands are the IEC ladder ``bands`` inside ``f_range``. Each band's
     statistics come from ``_overlap_stats.band_statistics`` and its regime
@@ -739,8 +771,9 @@ def estimate_overlap(tf_data, channel=0, *, measurement_type='acc', frf_kind='au
 
     1. fewer than ``MIN_BAND_BINS`` bins: 'empty';
     2. 'noise', when either gate trips. With a time record: ``snr_db``,
-       the band's ``<|Y|^2>`` (the band mean of its sliding mean ``P``)
-       over the band mean of the noise floor, in dB, is under
+       the band mean of the sliding mean ``P`` of ``|Y|^2`` over the band
+       mean of the same sliding mean of the noise floor, both over the rows
+       the statistics keep (``band_snr``), in dB, is under
        ``NOISE_MARGIN_DB``. The noise floor is the DFT power of the
        response's last ``DECAY_TAIL_FRACTION`` of the record, scaled to the
        whole record's DFT, over the force's ``|F|^2``, read at the record's
@@ -802,7 +835,7 @@ def estimate_overlap(tf_data, channel=0, *, measurement_type='acc', frf_kind='au
     Args:
         tf_data: a TfData, or a list of ``(TfData, channel)`` lines.
         channel: the TfData column, when ``tf_data`` is one TfData.
-        measurement_type: what the FRF measures, 'acc', 'vel' or 'dsp'; 'auto' takes the type a point FRF suggests (``suggest_measurement_type``), else 'acc'.
+        measurement_type: what the FRF measures, 'acc', 'vel' or 'dsp'; 'auto' takes the type a point FRF suggests (``suggest_measurement_type``) on the bins outside 'noise' bands, else 'acc'.
         frf_kind: 'auto' to detect point or transfer, or 'point' or 'transfer' to force it.
         bands: 'octave' or 'third-octave'.
         f_range: ``(f_lo, f_hi)`` in Hz, or None for the first bin with UNDER_RESOLVED_BINS bins per half-power width at eta = 0.001 (``3*df/0.001``) up to ``0.45*fs``, fs = 2*f[-1]; from the first positive bin instead when that range holds no whole band; with several lines, the span of their ranges.
@@ -848,28 +881,42 @@ def estimate_overlap(tf_data, channel=0, *, measurement_type='acc', frf_kind='au
     fc, f_lo, f_hi = (np.array(tab[key], dtype=float) for key in ('centre', 'lower', 'upper'))
     span = (f_lo[0], f_hi[-1]) if fc.size else f_range
 
+    ratio = BAND_RATIOS[bands]
     lines, inputs = [], []
     for (tf, ch, _), (label, f, df, H), td in zip(specs, data, records):
         sel = (f >= span[0]) & (f < span[1])
-        suggested = suggest_measurement_type(H[sel])
+        rows = [(int(np.searchsorted(f, lo, side='left')), int(np.searchsorted(f, hi, side='left')))
+                for lo, hi in zip(f_lo, f_hi)]
+        coherence = _usable_coherence(tf, ch)
+
+        def gate(mt):
+            """Mobility for ``mt``, its noise floor, the gates, and the bins with signal."""
+            Y = to_mobility(f, H, mt)
+            noise_Y2 = None if td is None else _noise_y2(tf, ch, td, f, mt, label)
+            snr, why = _noise_gates(f, Y, noise_Y2, coherence, rows, ratio)
+            return Y, noise_Y2, snr, why, _signal_bins(sel, rows, why)
+
         mt = measurement_type
         if mt == 'auto':
-            mt = suggested if suggested is not None and frf_kind != 'transfer' else 'acc'
-        Y = to_mobility(f, H, mt)
-        found, fraction = detect_kind(Y[sel])
+            mt = _resolve_type(suggest_measurement_type(H[sel]), frf_kind)
+        Y, noise_Y2, snr, why, use = gate(mt)
+        suggested = suggest_measurement_type(H[use])
+        if measurement_type == 'auto' and _resolve_type(suggested, frf_kind) != mt:
+            mt = _resolve_type(suggested, frf_kind)      # the bins with signal suggest another type
+            Y, noise_Y2, snr, why, use = gate(mt)
+        found, fraction = detect_kind(Y[use])
         kind = {'auto': found, 'transfer': 'transfer',
                 'point': 'point-reversed' if found == 'point-reversed' else 'point'}[frf_kind]
         flipped = kind == 'point-reversed'
         if flipped:
             Y, kind = -Y, 'point'
-        rows = [(int(np.searchsorted(f, lo, side='left')), int(np.searchsorted(f, hi, side='left')))
-                for lo, hi in zip(f_lo, f_hi)]
         line = _blank_line(fc.size, label=label, kind=kind, kind_fraction=fraction,
                            polarity_flipped=flipped, measurement_type=mt,
                            suggested_type=suggested)
-        noise_Y2 = None if td is None else _noise_y2(tf, ch, td, f, mt, label)
+        line.snr_db = snr
         _estimate_line(line, f, Y, rows, fc, f_lo, f_hi, kind, spacing, bands, alpha, tables,
-                       noise_Y2=noise_Y2, coherence=_usable_coherence(tf, ch))
+                       noise_Y2=noise_Y2, noise_why=why,
+                       gated=noise_Y2 is not None or coherence is not None)
         _fill_mass(line, _line_unit(tf, ch))
         lines.append(line)
         inputs.append({'f': f, 'Y': Y, 'kind': kind, 'rows': rows, 'noise_Y2': noise_Y2})
