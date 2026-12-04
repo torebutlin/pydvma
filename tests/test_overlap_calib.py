@@ -1,0 +1,132 @@
+import importlib.util, sys
+import math, numpy as np, pytest
+from pydvma import _overlap_calib as cal
+from pydvma._overlap_stats import ESTIMATOR_VERSION
+
+def _fake(r_of_m):   # analytic table: r = r_of_m(m), spread ±10 %, independent of R
+    mg = list(np.geomspace(0.1, 30, 13)); Rg = [5.0, 50.0, 500.0]
+    row = lambda q: [[r_of_m(m) * q] * len(Rg) for m in mg]
+    tab = {'r': [row(0.9), row(1.0), row(1.1)], 's': [row(0.9), row(1.0), row(1.1)],
+           'w': [row(0.95), row(1.0), row(1.05)]}
+    return {'version': ESTIMATOR_VERSION, 'm_grid': mg, 'R_grid': Rg, 'trials': 1, 'seed': 0,
+            'tables': {f'{k}|{s}|{b}': tab for k in ('point', 'transfer')
+                       for s in ('wl', 'random', 'even') for b in ('octave', 'third-octave')}}
+
+def test_invert_recovers_m_on_analytic_curve():
+    t = _fake(lambda m: 2.0 / (math.pi * m) + 0.01)
+    inv = cal.invert_m(2.0 / (math.pi * 1.5) + 0.01, 50.0, which='r', kind='point',
+                       spacing='wl', bands='third-octave', tables=t)
+    assert inv.m == pytest.approx(1.5, rel=0.02) and inv.lo < 1.5 < inv.hi
+    assert not inv.lower_bound and inv.in_domain
+
+def test_flat_part_is_a_lower_bound():
+    t = _fake(lambda m: 1.0 + 0.5 / m)
+    inv = cal.invert_m(1.0 + 0.5 / 30, 50.0, which='r', kind='transfer', spacing='wl',
+                       bands='octave', tables=t)
+    assert inv.lower_bound and math.isinf(inv.hi)
+
+def test_alpha_scale():
+    assert cal.alpha_scale(3.0, 'wl') == 1.0
+    assert cal.alpha_scale(2.25, 'wl') == pytest.approx(1.25 / 2)
+    assert cal.alpha_scale(2.25, 'random') == pytest.approx(0.75)
+
+def test_version_mismatch_raises():
+    t = _fake(lambda m: 1 / m); t['version'] = 'old'
+    with pytest.raises(RuntimeError, match='old'):
+        cal.load_tables(t)
+
+def test_generate_smoke_grid_is_deterministic_and_worker_independent():
+    kw = dict(kinds=('point',), spacings=('wl',), bands=('third-octave',), trials=4, seed=11)
+    a = cal.generate_tables([0.5, 2.0], [10.0, 40.0], workers=1, **kw)
+    b = cal.generate_tables([0.5, 2.0], [10.0, 40.0], workers=2, **kw)
+    assert a['tables'] == b['tables']
+    med = np.array(a['tables']['point|wl|third-octave']['r'][1])
+    assert med[0, 0] > med[1, 0]                      # r falls as m rises
+
+
+# --- beyond the brief: round trip, edges, alpha, filled cells, bias ---
+
+def _r(m):
+    return 2.0 / (math.pi * m) + 0.01
+
+
+def test_write_module_round_trips_through_import(tmp_path, monkeypatch):
+    t = _fake(_r)
+    tab = t['tables']['point|wl|octave'] = {k: [[list(row) for row in q] for q in v]
+                                           for k, v in t['tables']['point|wl|octave'].items()}
+    tab['w'][0][0][0] = float('nan')
+    tab['w'][2][1][2] = float('inf')
+    tab['w_nan'] = [[0.25] * 3 for _ in t['m_grid']]
+    t['filled'] = [[12, 2]]
+    t['elapsed_s'] = 12.5
+    path = tmp_path / '_tables_written.py'
+    cal.write_module(t, str(path), notes='half-run agreement: 3 %')
+    spec = importlib.util.spec_from_file_location('_tables_written', path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    for text in ('13 m values', '3 R values', 'trials per cell: 1', 'seed: 0',
+                 '12.5 s', 'half-run agreement: 3 %'):
+        assert text in mod.__doc__
+    monkeypatch.setitem(sys.modules, 'pydvma._overlap_tables', mod)
+    back = cal.load_tables()
+    want = {k: t[k] for k in ('version', 'm_grid', 'R_grid', 'trials', 'seed', 'tables', 'filled')}
+    np.testing.assert_equal(back, want)          # NaN-aware, exact
+    assert math.isinf(back['tables']['point|wl|octave']['w'][2][1][2])
+
+
+def test_inversion_edges():
+    t = _fake(_r)
+    kw = dict(which='r', kind='point', spacing='wl', bands='octave', tables=t)
+    above = cal.invert_m(10.0, 50.0, **kw)            # above every curve
+    assert above.m == t['m_grid'][0] and above.hi == t['m_grid'][0] and above.lo == 0.0
+    assert not above.in_domain and not above.lower_bound
+    below = cal.invert_m(0.001, 50.0, **kw)           # below every curve
+    assert below.lower_bound and below.m == below.lo == t['m_grid'][-1]
+    assert math.isinf(below.hi) and below.in_domain
+    inside = cal.invert_m(_r(1.5), 50.0, **kw)
+    for R in (2.0, 5000.0):                           # R clamped to the grid edge
+        out = cal.invert_m(_r(1.5), R, **kw)
+        assert not out.in_domain and out.m == pytest.approx(inside.m)
+    with pytest.raises(ValueError, match='transfer'):
+        cal.invert_m(1.0, 50.0, which='s', kind='transfer', spacing='wl', bands='octave',
+                     tables=t)
+
+
+def test_noisy_curve_inverts_monotonically():
+    t = _fake(_r)
+    tab = t['tables']['point|wl|octave'] = {k: [[list(row) for row in q] for q in v]
+                                           for k, v in t['tables']['point|wl|octave'].items()}
+    for q in range(3):                                # a bump: r rises again at m index 7
+        tab['r'][q][7] = [tab['r'][q][5][0]] * 3
+    for stat in np.geomspace(_r(30) * 1.2, _r(0.1) * 0.8, 25):
+        inv = cal.invert_m(stat, 50.0, which='r', kind='point', spacing='wl', bands='octave',
+                           tables=t)
+        assert inv.lo <= inv.m <= inv.hi
+
+
+def test_alpha_rescales_around_the_large_m_value():
+    t = _fake(_r)
+    k = cal.alpha_scale(2.25, 'wl')
+    stat = _r(30) + (_r(1.5) - _r(30)) * k
+    inv = cal.invert_m(stat, 50.0, which='r', kind='point', spacing='wl', bands='octave',
+                       alpha=2.25, tables=t)
+    assert inv.m == pytest.approx(1.5, rel=0.02)
+
+
+def test_eta_bias_reads_the_width_table():
+    t = _fake(lambda m: 1.0)
+    kw = dict(kind='point', spacing='wl', bands='octave', tables=t)
+    assert cal.eta_bias(1.0, 50.0, **kw) == pytest.approx((0.95, 1.0, 1.05))
+    assert cal.eta_bias(0.0, 1e6, **kw) == pytest.approx((0.95, 1.0, 1.05))   # clamped
+
+
+def test_cells_over_the_mode_cap_are_copied(monkeypatch):
+    monkeypatch.setattr(cal, 'N_MAX_MODES', 10)       # m*R = 20 at R = 40 is over the cap
+    t = cal.generate_tables([0.5], [10.0, 40.0], kinds=('point',), spacings=('wl',),
+                            bands=('octave',), trials=2, seed=3)
+    assert t['filled'] == [[0, 1]]
+    tab = t['tables']['point|wl|octave']
+    for name in ('r', 's', 'w'):
+        for q in tab[name]:
+            np.testing.assert_equal(q[0][1], q[0][0])   # NaN-aware
+    assert tab['w_nan'][0][1] == tab['w_nan'][0][0] and 0.0 <= tab['w_nan'][0][0] <= 1.0
