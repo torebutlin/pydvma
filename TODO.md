@@ -690,6 +690,56 @@ was added 2026-09-29.
 - Docstrings: `axisTicks` still says linear axes have minor lines only at levels 1 and 2 (a forced step keeps thinned ticks as lines at −1/0 too); `AxisSpec.step` and `chooseLinear` omit the 0.4 em floor on those lines.
 - The finest level can draw fewer grid lines than finer on some plain axes (pre-existing).
 
+### Overlap calibration tables: refining them with more compute (2026-12-04)
+
+The overlap tool reads m and the damping correction off Monte-Carlo tables
+(`pydvma/_overlap_tables.py`, built by `dev/overlap/make_tables.py`). The
+shipped tables are a budget compromise. Their noise is judged against each
+cell's own 16–84 % spread (about 190 trials per half-run, 380 shipped), not
+pinned to 5 % of the median. A machine with a CUDA GPU (e.g. an RTX 3090)
+could do much better.
+
+- **Where the time goes.** Measured on the Mac, one trial at m = 3,
+  R = 1000 (third-octave) takes 4.65 s to synthesise and 5 ms to compute the
+  statistics. That trial sums 17,570 modes over 21,651 bins. So the modal sum
+  in `_overlap_sim.synthetic_frf` is about all of the cost at large R. In the
+  small cells the cost is mostly the GOE eigenvalues: a whole
+  `_GOE_BLOCK = 2000` tridiagonal solve is done even when only ~60 modes are
+  needed, so size the blocks to the need.
+- **GPU route, keeping the tables honest:**
+  - Run only the modal sum on the GPU, with CuPy (`cupy-cuda12x`) and an
+    `xp` array module in `synthetic_frf`. Batch several trials per call.
+  - Use float64. The 3090's FP64 rate is 1/64 of its FP32 rate, but even so
+    it is about 100× a CPU core for this sum, and float64 avoids any worry
+    about resolving ωₖ² − ω² at η ~ 1e-4.
+  - Keep the random draws (natural frequencies, modal constants) in numpy on
+    the CPU, so a seed gives the same structures.
+  - Keep `band_statistics` on the CPU, so the tables still come from the
+    exact estimator code the tool runs.
+  - Check a sample of cells against the CPU path before trusting it.
+- **What more compute buys, most useful first:**
+  1. Trials enough to pin every median to 5 %, the original criterion. The
+     Task 5 pilot put that at 10–53 h of shipped run on 8 Mac workers; the
+     R = 1000 column alone needs ~2 h. The hard cells are low m (0.1–0.15),
+     small R, and the transfer tables. Per-(m, R) trial counts would spend
+     the trials there.
+  2. Simulate the filled cells. Cells with m·R > `N_MAX_MODES` = 3000 are
+     copied from the largest simulated R for that m. m = 30 at R = 1000 is
+     30,000 modes.
+  3. Extend R to 2000 (the design's range; shipped is 5–1000) and densify
+     the 15 × 9 (m, R) grid to cut interpolation error.
+  4. A resolution axis (3–6 bins per half-power width). The tables assume
+     the ≥ 3-bin readings match the 6-bin generation.
+  5. A mode-shape axis (e.g. sin·sin, α = 9/4) if the α-rescaling check
+     fails.
+  6. Keep the raw per-trial statistics as well as the three quantiles, so
+     the tables can later be re-derived, smoothed in m or bootstrapped
+     without rerunning.
+- **Rebuilding.** `python dev/overlap/make_tables.py --full --workers N
+  --trials T --seed 0`. Check two independent half-runs (`--seed 1`,
+  `--seed 2`) agree before shipping. Any change to the preprocessing or the
+  statistics bumps `ESTIMATOR_VERSION` and regenerates every table.
+
 ## Backlog — hardware, acquisition & the next PC session
 
 - **Hardware lessons learnt** are consolidated in
