@@ -82,3 +82,75 @@ def test_default_range_holds_a_band_when_no_band_fits_above_the_resolution_limit
     assert len(line.regime) > 0
     assert all(g in ov.REGIMES for g in line.regime)
     assert all(line.reason[i] for i, g in enumerate(line.regime) if g != 'statistical')
+
+@pytest.mark.parametrize('unit,expect', [
+    ('m/s/N', ('vel', 1.0)), ('(m/s)/N', ('vel', 1.0)), ('(m/s²)/N', ('acc', 1.0)),
+    ('(m/s2)/N', ('acc', 1.0)), ('(m/s^2)/N', ('acc', 1.0)), ('m/N', ('dsp', 1.0)),
+    ('(g)/N', ('acc', 9.80665)), ('g/N', ('acc', 9.80665)),
+    ('V/V', (None, None)), (None, (None, None)), ('(m/s²)/V', (None, None))])
+def test_motion_per_newton(unit, expect):                              # Review Focus 4
+    kind, scale = ov.motion_per_newton(unit)
+    assert kind == expect[0]
+    assert (np.isnan(scale) if expect[1] is None else scale == pytest.approx(expect[1]))
+
+def test_mass_from_calibrated_point_frf():
+    f, Y = ov.synthetic_frf(0.1, 0.01, (500, 8000), 0.5, mass=3.0, rng=np.random.default_rng(7))
+    line = ov.estimate_overlap(_tf(f, Y, units=['(m/s)/N']), measurement_type='vel').lines[0]
+    ok = [i for i, g in enumerate(line.regime) if g == 'statistical']
+    assert ok and np.nanmedian(line.M[ok]) == pytest.approx(3.0, rel=0.3)
+
+def test_mass_refused_with_reasons():
+    f, Y = ov.synthetic_frf(0.1, 0.01, (500, 8000), 0.5, rng=np.random.default_rng(8))
+    assert 'Calibrate' in ov.estimate_overlap(_tf(f, Y), measurement_type='vel').lines[0].mass_reason
+    clash = ov.estimate_overlap(_tf(f, Y, units=['(m/s²)/N']), measurement_type='vel').lines[0]
+    assert 'acceleration' in clash.mass_reason and 'vel' in clash.mass_reason
+
+def test_reim_route_agrees_with_variance_route():
+    f, Y = ov.synthetic_frf(0.1, 0.01, (500, 8000), 0.5, rng=np.random.default_rng(9))
+    line = ov.estimate_overlap(_tf(f, Y), measurement_type='vel').lines[0]
+    ok = [i for i, g in enumerate(line.regime) if g == 'statistical']
+    assert all(line.m_reim_lo[i] <= line.m_var_hi[i] and line.m_var_lo[i] <= line.m_reim_hi[i] for i in ok)
+
+def test_noise_gate_from_time_record():
+    from pydvma import analysis
+    fs, T = 20000.0, 2.0
+    N = int(fs * T); df = 1 / T
+    f, Y = ov.synthetic_frf(0.05, 0.01, (df, fs / 2 + df / 2), df, rng=np.random.default_rng(14))
+    h = np.fft.irfft(np.concatenate([[0], Y]), n=N) * fs       # velocity impulse response
+    t = np.arange(N) / fs; w = 1e-3                             # 1 ms raised-cosine hammer pulse
+    force = np.where(t < w, 0.5 * (1 - np.cos(2 * np.pi * t / w)), 0.0)
+    resp = np.convolve(force, h)[:N] / fs
+    resp += 1e-3 * np.abs(resp).max() * np.random.default_rng(15).standard_normal(N)
+    td = ds.TimeData(t, np.column_stack([force, resp]), options.MySettings(fs=fs, channels=2))
+    tf = analysis.calculate_tf(td, ch_in=0, window=None)
+    res = ov.estimate_overlap(tf, measurement_type='vel', time_data=td, f_range=(300, 9000))
+    line = res.lines[0]
+    k500 = int(np.argmin(np.abs(res.fc - 500)))
+    assert line.regime[k500] != 'noise' and np.isfinite(line.snr_db[k500])
+    assert any(g == 'noise' for g, fc in zip(line.regime, res.fc) if fc > 3000)
+
+def test_coherence_gate_and_single_frame_coherence_ignored():
+    f, Y = ov.synthetic_frf(0.1, 0.01, (500, 12000), 0.5, rng=np.random.default_rng(10))
+    tf = _tf(f, Y); tf.tf_coherence = np.where(f[:, None] > 6000, 0.3, 0.99)
+    res = ov.estimate_overlap(tf, measurement_type='vel')
+    high = [g for g, lo in zip(res.lines[0].regime, res.f_lo) if lo > 6000]
+    assert high and all(g == 'noise' for g in high)
+    tf.tf_coherence = np.ones_like(tf.tf_coherence)
+    assert 'noise' not in ov.estimate_overlap(tf, measurement_type='vel').lines[0].regime
+
+def test_under_resolved_reason_says_when_noise_cannot_be_told():
+    f, Y = ov.synthetic_frf(0.05, 0.002, (1, 1500), 0.5, rng=np.random.default_rng(3))
+    tf = _tf(f, Y)
+    line = ov.estimate_overlap(tf, measurement_type='vel').lines[0]
+    under = [i for i, g in enumerate(line.regime) if g == 'under-resolved']
+    assert under and all(line.reason[i] == 'under-resolved, or noise (no time record or '
+                         'coherence to tell)' for i in under)
+    tf.tf_coherence = np.full((f.size, 1), 0.95)                       # averaged, above 0.8
+    line = ov.estimate_overlap(tf, measurement_type='vel').lines[0]
+    assert all(line.regime[i] == 'under-resolved' and line.reason[i] == 'near the resolution limit'
+               for i in under)
+
+def test_time_data_list_must_align_with_lines():
+    f, Y = ov.synthetic_frf(0.1, 0.01, (500, 8000), 0.5, rng=np.random.default_rng(11))
+    with pytest.raises(ValueError, match='2 records for 1 lines'):
+        ov.estimate_overlap(_tf(f, Y), measurement_type='vel', time_data=[None, None])

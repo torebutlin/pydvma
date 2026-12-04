@@ -21,6 +21,10 @@ density ``n`` (modes per Hz), each with an interval. The routes:
 5. Band decay: ``eta`` from the decay of the impulse response in each band,
    on request.
 
+A calibrated point FRF also gives the mass ``M = n/(4*Re<Y>)`` (Woodhouse &
+Langley 2012, Eq 10), when its TF unit is a motion per newton
+(``motion_per_newton``).
+
 Each band is given one of the ``REGIMES``, which says which route its
 headline values come from:
 
@@ -63,6 +67,7 @@ import numpy as np
 from scipy.optimize import brentq
 
 from . import acoustics
+from .analysis import DECAY_TAIL_FRACTION
 from ._overlap_calib import BAND_RATIOS, _table, eta_bias, invert_m, load_tables
 from ._overlap_sim import SPACINGS, synthetic_frf
 from ._overlap_stats import (ESTIMATOR_VERSION, band_statistics, detect_kind,
@@ -124,6 +129,12 @@ _TOP_FRACTION = 0.45   # default upper limit, as a fraction of fs
 _SETTLE = 0.01         # the fallback iteration stops when eta changes by less than this fraction
 _XTOL = 1e-4           # root tolerance in ln(eta)
 _WIDENINGS = 4         # times the root bracket is widened (by a factor 2 each side) before giving up
+_COHERENCE_ONE = 0.999 # coherence at or above this everywhere is one frame's: it says nothing
+_GRAVITY = 9.80665     # m/s² per g
+# Motion over N that a TF unit may name: the motion's kind and its SI scale.
+_MOTIONS = {'m': ('dsp', 1.0), 'm/s': ('vel', 1.0), 'm/s²': ('acc', 1.0), 'm/s2': ('acc', 1.0),
+            'm/s^2': ('acc', 1.0), 'g': ('acc', _GRAVITY)}
+_MOTION_WORDS = {'dsp': 'displacement', 'vel': 'velocity', 'acc': 'acceleration'}
 
 # Per-band LineResult fields that start as NaN; the others are set in _blank_line.
 _NAN_FIELDS = ('hw_bins', 'eta', 'eta_lo', 'eta_hi', 'eta_decay',
@@ -175,7 +186,7 @@ class LineResult:
         n_hi: upper end of the density's interval.
         n_route: route of the headline density, 'variance' or 'peaks' ('' when none).
         n_var: density from the variance route, ``m_var/(eta*f_c)``.
-        n_reim: density from the Re+Im route.
+        n_reim: density from the Re+Im route, ``m_reim/(eta*f_c)``.
         n_peaks: density from the peak count, ``peak_count/(f_hi - f_lo)``.
         peak_count: counted peaks in the band.
         n_fit: density of fitted modes.
@@ -188,7 +199,7 @@ class LineResult:
         Y_dir: band mean of the sliding direct field, complex.
         r: fluctuation variance statistic of ``band_statistics``.
         s: Re+Im statistic of ``band_statistics`` (point FRF only).
-        snr_db: band mean ``|Y|^2`` over the noise floor, in dB.
+        snr_db: band mean ``|Y|^2`` over the noise floor from the time record, in dB.
         alpha_fit: mode-shape kurtosis suggested by the fitted modes.
         alpha_fit_lo: lower end of ``alpha_fit``'s interval.
         alpha_fit_hi: upper end of ``alpha_fit``'s interval.
@@ -334,6 +345,12 @@ def _line_specs(tf_data, channel):
     return out
 
 
+def _cal_factor(tf, ch):
+    """The line's ``channel_cal_factors`` entry, 1 when there are none."""
+    cal = tf.channel_cal_factors
+    return 1.0 if cal is None else float(np.asarray(cal, dtype=float).ravel()[ch])
+
+
 def _axis_and_frf(tf, ch, label):
     """The frequency axis, its step and the calibrated FRF column of one line.
 
@@ -342,10 +359,7 @@ def _axis_and_frf(tf, ch, label):
     """
     f = np.asarray(tf.freq_axis, dtype=float).ravel()
     H = np.asarray(tf.tf_data)
-    H = (H[:, ch] if H.ndim == 2 else H).astype(complex)
-    cal = tf.channel_cal_factors
-    if cal is not None:
-        H = H * np.asarray(cal, dtype=float).ravel()[ch]
+    H = (H[:, ch] if H.ndim == 2 else H).astype(complex) * _cal_factor(tf, ch)
     df = (f[-1] - f[0]) / (f.size - 1) if f.size >= 2 else float('nan')
     if not df > 0 or np.ptp(np.diff(f)) > 1e-6 * df:
         raise ValueError(f"estimate_overlap needs a uniform frequency axis; {label!r} has "
@@ -375,6 +389,16 @@ def _informative(inv):
     """True when an inversion gives an overlap: not NaN, and not ``m = lo = 0`` as a
     lower bound, which says the statistic fits every tabulated overlap."""
     return bool(np.isfinite(inv.m) and not (inv.lower_bound and inv.m == 0.0))
+
+
+def _span(invert, inv, B, fc, etas):
+    """``(lo, hi)`` of an informative inversion ``inv`` together with ``invert`` at
+    ``R = B/(eta*fc)`` for each finite eta of ``etas``: the smallest ``lo`` and the
+    largest ``hi``, and ``hi`` inf when any of them is a lower bound."""
+    invs = [inv] + [invert(B / (e * fc)) for e in etas if np.isfinite(e)]
+    lo = min(v.lo for v in invs if np.isfinite(v.lo))
+    hi = max(v.hi for v in invs if not np.isnan(v.hi))
+    return lo, (math.inf if any(v.lower_bound for v in invs) else hi)
 
 
 @dataclass
@@ -454,11 +478,7 @@ def _fit_band(st, fc, B, count, kind, spacing, bands, alpha, tables):
     informative = _informative(inv)
     m_lo = m_hi = nan
     if informative:
-        invs = [inv] + [invert(B / (e * fc)) for e in (eta_lo, eta_hi) if np.isfinite(e)]
-        m_lo = min(v.lo for v in invs if np.isfinite(v.lo))
-        m_hi = max(v.hi for v in invs if not np.isnan(v.hi))
-        if any(v.lower_bound for v in invs):
-            m_hi = math.inf
+        m_lo, m_hi = _span(invert, inv, B, fc, (eta_lo, eta_hi))
     return _BandFit(eta, eta_lo, eta_hi, R, inv, informative, m_lo, m_hi, ok and ok_lo and ok_hi)
 
 
@@ -472,15 +492,97 @@ def _from_peaks(line, k, fc, count, B):
     line.n_route[k] = line.m_route[k] = 'peaks'
 
 
-def _estimate_line(line, f, Y, rows, fc, f_lo, f_hi, kind, spacing, bands, alpha, tables):
-    """Fill ``line``'s per-band values: statistics, regime, routes 1, 2 and 4, headline values."""
+def _reim(line, k, s, fit, fc, B, spacing, bands, alpha, tables):
+    """Route 3 of a 'statistical' point band: ``m_reim`` from the Re+Im statistic ``s``
+    at route 2's ``R`` values, with route 2's interval rule, and ``n_reim`` from it."""
+    def invert(R):
+        return invert_m(s, R, which='s', kind='point', spacing=spacing, bands=bands,
+                        alpha=alpha, tables=tables)
+
+    inv = invert(fit.R)
+    if _informative(inv):
+        lo, hi = _span(invert, inv, B, fc, (fit.eta_lo, fit.eta_hi))
+        line.m_reim[k], line.m_reim_lo[k], line.m_reim_hi[k] = inv.m, lo, hi
+        line.n_reim[k] = inv.m / (fit.eta * fc)
+
+
+def _noise_y2(tf, ch, td, f, mt, label):
+    """The noise floor of ``|Y|^2`` on ``f`` from the line's time record.
+
+    The response column is ``settings.ch_out_set[ch]`` (``ch + 1`` without
+    it), the force column ``settings.ch_in`` (0 without it). The noise power
+    is the DFT of the response's last ``DECAY_TAIL_FRACTION`` of the record,
+    scaled to the whole record's DFT, over the force's ``|F|^2``; it is read
+    at the record's DFT bin nearest each ``f`` and converted like ``Y``.
+    """
+    s = tf.settings
+    out_set = getattr(s, 'ch_out_set', None)
+    col = int(np.ravel(out_set)[ch]) if out_set is not None else ch + 1
+    ch_in = getattr(s, 'ch_in', None)
+    ch_in = 0 if ch_in is None else int(ch_in)
+    x = np.asarray(td.time_data, dtype=float).reshape(len(td.time_data), -1)
+    if not (0 <= col < x.shape[1] and 0 <= ch_in < x.shape[1]):
+        raise ValueError(f"the time record for {label!r} has {x.shape[1]} channels; "
+                         f"the line needs response {col} and force {ch_in}")
+    N = x.shape[0]
+    n_tail = max(1, int(round(DECAY_TAIL_FRACTION * N)))
+    noise = np.abs(np.fft.rfft(x[-n_tail:, col], n=N)) ** 2 * (N / n_tail)
+    force = np.abs(np.fft.rfft(x[:, ch_in])) ** 2
+    with np.errstate(divide='ignore', invalid='ignore'):
+        nH2 = noise / force
+    kf = np.rint(f * N / float(td.settings.fs))
+    on = np.isfinite(kf) & (kf >= 0) & (kf < nH2.size)
+    out = np.full(f.size, np.nan)
+    out[on] = nH2[kf[on].astype(int)]
+    return np.abs(to_mobility(f, np.sqrt(out) * _cal_factor(tf, ch), mt)) ** 2
+
+
+def _usable_coherence(tf, ch):
+    """The line's coherence column, or None when there is none or it is at least
+    ``_COHERENCE_ONE`` everywhere (one frame's coherence is 1 and says nothing)."""
+    c = getattr(tf, 'tf_coherence', None)
+    if c is None:
+        return None
+    c = np.asarray(c, dtype=float)
+    c = c[:, ch] if c.ndim == 2 else c.ravel()
+    finite = c[np.isfinite(c)]
+    return c if np.any(finite < _COHERENCE_ONE) else None
+
+
+def _noise_gate(line, k, y2_mean, Y, noise_Y2, coherence, i0, i1):
+    """Set band ``k``'s ``snr_db`` and return why it is 'noise' ('' when it is not)."""
+    why = []
+    if noise_Y2 is not None:
+        nb = noise_Y2[i0:i1]
+        nb = nb[np.isfinite(nb) & np.isfinite(Y[i0:i1])]
+        if nb.size:
+            with np.errstate(divide='ignore', over='ignore', invalid='ignore'):
+                line.snr_db[k] = 10 * np.log10(y2_mean / np.mean(nb))
+            if line.snr_db[k] < NOISE_MARGIN_DB:
+                why.append(f"within {NOISE_MARGIN_DB:g} dB of the record's noise floor")
+    if coherence is not None:
+        cb = coherence[i0:i1]
+        cb = cb[np.isfinite(cb)]
+        if cb.size and np.median(cb) < COHERENCE_MIN:
+            why.append(f'coherence below {COHERENCE_MIN:g}')
+    return '; '.join(why)
+
+
+def _estimate_line(line, f, Y, rows, fc, f_lo, f_hi, kind, spacing, bands, alpha, tables,
+                   noise_Y2=None, coherence=None):
+    """Fill ``line``'s per-band values: statistics, regime, routes 1 to 4, headline values.
+
+    ``noise_Y2`` is the noise floor of ``|Y|^2`` from a time record and
+    ``coherence`` a usable coherence column, each None when there is none.
+    """
+    gated = noise_Y2 is not None or coherence is not None
     ratio = BAND_RATIOS[bands]
     R_min, R_max = tables['R_grid'][0], tables['R_grid'][-1]
     for k, (i0, i1) in enumerate(rows):
         c, B = fc[k], f_hi[k] - f_lo[k]
         finite = int(np.count_nonzero(np.isfinite(Y[i0:i1])))
         if finite >= MIN_BAND_BINS:
-            st = band_statistics(f, Y, i0, i1, ratio, kind)
+            st = band_statistics(f, Y, i0, i1, ratio, kind, noise_Y2=noise_Y2)
             line.n_bins[k] = st.n_bins
             line.r[k], line.s[k], line.Y_dir[k], line.hw_bins[k] = st.r, st.s, st.Y_dir, st.hw_bins
         else:
@@ -488,7 +590,10 @@ def _estimate_line(line, f, Y, rows, fc, f_lo, f_hi, kind, spacing, bands, alpha
         if line.n_bins[k] < MIN_BAND_BINS:
             line.regime[k], line.reason[k] = 'empty', f'too few bins ({line.n_bins[k]} < {MIN_BAND_BINS})'
             continue
-        # (the noise gates go here)
+        noise = _noise_gate(line, k, st.y2_mean, Y, noise_Y2, coherence, i0, i1)
+        if noise:
+            line.regime[k], line.reason[k] = 'noise', noise
+            continue
         if not np.isfinite(st.w_hz):
             line.regime[k] = 'empty'
             line.reason[k] = 'no measurable correlation width (noise, or no modes)'
@@ -500,7 +605,8 @@ def _estimate_line(line, f, Y, rows, fc, f_lo, f_hi, kind, spacing, bands, alpha
             continue
         if st.hw_bins < UNDER_RESOLVED_BINS:
             line.regime[k] = 'under-resolved'
-            line.reason[k] = 'near the resolution limit'
+            line.reason[k] = ('near the resolution limit' if gated else
+                              'under-resolved, or noise (no time record or coherence to tell)')
             line.eta[k] = st.w_hz / c
             _from_peaks(line, k, c, count, B)
             continue
@@ -541,6 +647,8 @@ def _estimate_line(line, f, Y, rows, fc, f_lo, f_hi, kind, spacing, bands, alpha
             line.n_lo[k] = fit.m_lo / (fit.eta_hi * c)
             line.n_hi[k] = fit.m_hi / (fit.eta_lo * c)
             line.m_route[k] = line.n_route[k] = 'variance'
+            if kind == 'point':
+                _reim(line, k, st.s, fit, c, B, spacing, bands, alpha, tables)
         elif count >= MIN_PEAKS:
             line.regime[k] = 'separate'
             _from_peaks(line, k, c, count, B)
@@ -554,6 +662,62 @@ def _estimate_line(line, f, Y, rows, fc, f_lo, f_hi, kind, spacing, bands, alpha
             line.eta[k] = line.eta_lo[k] = line.eta_hi[k] = float('nan')
             notes.insert(0, why)
         line.reason[k] = '; '.join(notes)
+
+
+def motion_per_newton(unit: str | None) -> tuple[str | None, float]:
+    """Read the motion a transfer-function unit gives per newton, and its SI scale.
+
+    The unit must be a motion over ``N``, as pydvma and the web app write
+    it, the motion with or without parentheses: ``m`` (displacement),
+    ``m/s`` (velocity), ``m/s²``, ``m/s2`` or ``m/s^2`` (acceleration), or
+    ``g`` (acceleration, 9.80665 m/s² per g). So ``'m/s/N'``,
+    ``'(m/s²)/N'`` and ``'(g)/N'`` are read; spaces are ignored. Any other
+    unit, such as ``'V/V'`` or ``'(m/s²)/V'``, is not.
+
+    Returns ``(kind, scale)``: ``kind`` is 'dsp', 'vel' or 'acc', and
+    ``scale`` converts the unit to m/N, (m/s)/N or (m/s²)/N. Returns
+    ``(None, nan)`` for None or a unit that is not read.
+
+    Args:
+        unit: the TF's unit string, or None.
+    """
+    if not isinstance(unit, str) or not unit.replace(' ', '').endswith('/N'):
+        return None, float('nan')
+    motion = unit.replace(' ', '')[:-2]
+    if motion.startswith('(') and motion.endswith(')'):
+        motion = motion[1:-1]
+    return _MOTIONS.get(motion, (None, float('nan')))
+
+
+def _line_unit(tf, ch):
+    """The unit string of the line's TfData column, or None."""
+    units = getattr(tf, 'units', None)
+    if units is None or isinstance(units, str):
+        return units
+    try:
+        return units[ch]
+    except (IndexError, TypeError):
+        return None
+
+
+def _fill_mass(line, unit):
+    """Set ``M = n/(4*Re<Y>)`` per band with ``n``'s interval, on the SI mobility,
+    or ``mass_reason`` when the line cannot give a mass."""
+    motion, scale = motion_per_newton(unit)
+    if line.kind != 'point':
+        line.mass_reason = 'not a point FRF'
+    elif motion is None:
+        line.mass_reason = 'set the TF unit in Calibrate to get a mass'
+    elif motion != line.measurement_type:
+        line.mass_reason = (f'unit says {_MOTION_WORDS[motion]} but measured as '
+                            f'{line.measurement_type}')
+    else:
+        four_re = 4.0 * scale * line.Y_dir.real
+        good = four_re > 0
+        with np.errstate(divide='ignore', invalid='ignore'):
+            line.M = np.where(good, line.n / four_re, np.nan)
+            line.M_lo = np.where(good, line.n_lo / four_re, np.nan)
+            line.M_hi = np.where(good, line.n_hi / four_re, np.nan)
 
 
 def estimate_overlap(tf_data, channel=0, *, measurement_type='acc', frf_kind='auto',
@@ -574,12 +738,24 @@ def estimate_overlap(tf_data, channel=0, *, measurement_type='acc', frf_kind='au
     from the first rule that holds:
 
     1. fewer than ``MIN_BAND_BINS`` bins: 'empty';
-    2. no measurable correlation width: 'empty';
-    3. fewer than ``MIN_PEAKS`` peaks and no fitted modes: 'empty';
-    4. correlation half-width under ``UNDER_RESOLVED_BINS`` bins:
+    2. 'noise', when either gate trips. With a time record: ``snr_db``,
+       the band's ``<|Y|^2>`` (the band mean of its sliding mean ``P``)
+       over the band mean of the noise floor, in dB, is under
+       ``NOISE_MARGIN_DB``. The noise floor is the DFT power of the
+       response's last ``DECAY_TAIL_FRACTION`` of the record, scaled to the
+       whole record's DFT, over the force's ``|F|^2``, read at the record's
+       DFT bin nearest each line bin and converted to mobility like ``Y``;
+       a counted peak then also needs a prominence of three times the
+       floor's rms ``|Y|``. With a coherence that is not at least 0.999
+       everywhere (one frame's coherence is 1 and is ignored): the band
+       median is below ``COHERENCE_MIN``;
+    3. no measurable correlation width: 'empty';
+    4. fewer than ``MIN_PEAKS`` peaks and no fitted modes: 'empty';
+    5. correlation half-width under ``UNDER_RESOLVED_BINS`` bins:
        'under-resolved' (``eta = w/f_c``, uncorrected and with no interval;
-       ``n`` from the peak count);
-    5. otherwise ``eta`` is corrected for the width's bias: it is the root
+       ``n`` from the peak count). Without a time record or a usable
+       coherence the reason says the band may be noise instead;
+    6. otherwise ``eta`` is corrected for the width's bias: it is the root
        of ``eta = w/(f_c*q50(m(R), R))`` with ``R = B/(eta*f_c)`` (B the
        band width, ``q50`` the median of the table's width bias, ``m(R)``
        the variance route's overlap at ``R``, or the peak count's when the
@@ -605,7 +781,21 @@ def estimate_overlap(tf_data, channel=0, *, measurement_type='acc', frf_kind='au
     ``count -/+ sqrt(count)``, and ``m = n*eta*f_c``, whose interval
     multiplies the ends of the intervals of ``n`` and ``eta``; when it is
     a lower bound, ``n_hi`` and ``m_hi`` are inf and ``m_lower_bound`` is
-    set. An 'empty' band has no headline values.
+    set. An 'empty' or 'noise' band has no headline values.
+
+    Route 3 runs on the 'statistical' bands of a point FRF: ``m_reim`` reads
+    the Re+Im statistic ``s`` off its own table columns at the same three
+    ``R`` values as the variance route, with the same interval rule (none
+    when the statistic fits every tabulated overlap), and
+    ``n_reim = m_reim/(eta*f_c)``.
+
+    The mass ``M = n/(4*Re<Y>)`` (Woodhouse & Langley 2012, Eq 10, n per
+    Hz) uses the headline ``n``, ``Re<Y>`` the band mean of the sliding
+    direct field in SI units (the calibration factor times the unit's
+    scale, ``motion_per_newton``); ``M_lo`` and ``M_hi`` come from ``n_lo``
+    and ``n_hi``, and a band without ``n`` has no mass. It needs a point
+    FRF whose TF unit is a motion per newton that matches the
+    measured-as type in use; otherwise ``mass_reason`` says why.
 
     Returns an ``OverlapResult``.
 
@@ -622,13 +812,15 @@ def estimate_overlap(tf_data, channel=0, *, measurement_type='acc', frf_kind='au
         pooled: not implemented yet; must be False.
         modal_data: not implemented yet; must be None.
         modal_channel: not used yet.
-        time_data: not implemented yet; must be None.
+        time_data: the impulse record the TF was computed from, as one frame of the whole record: a TimeData for every line, a list of TimeData (or None) aligned with the lines, or None for no noise gate from a time record.
 
     Raises:
         ValueError: an unknown ``measurement_type``, ``frf_kind``, ``bands``
-            or ``spacing``, or a line whose frequency axis is not uniform.
-        NotImplementedError: ``band_decay``, ``pooled``, ``modal_data`` or
-            ``time_data`` is set.
+            or ``spacing``, a line whose frequency axis is not uniform, a
+            ``time_data`` list whose length is not the number of lines, or
+            a time record without the line's response or force column.
+        NotImplementedError: ``band_decay``, ``pooled`` or ``modal_data``
+            is set.
         RuntimeError: the calibration tables are for another estimator version.
     """
     for name, value, known in (('measurement_type', measurement_type, _TYPES + ('auto',)),
@@ -638,13 +830,15 @@ def estimate_overlap(tf_data, channel=0, *, measurement_type='acc', frf_kind='au
         if value not in known:
             raise ValueError(f"{name} must be one of {known}, got {value!r}")
     pending = [name for name, on in (('band_decay', band_decay), ('pooled', pooled),
-                                     ('modal_data', modal_data is not None),
-                                     ('time_data', time_data is not None)) if on]
+                                     ('modal_data', modal_data is not None)) if on]
     if pending:
         raise NotImplementedError(f"estimate_overlap: {', '.join(pending)} not implemented yet")
     tables = load_tables()
 
     specs = _line_specs(tf_data, channel)
+    records = time_data if isinstance(time_data, (list, tuple)) else [time_data] * len(specs)
+    if len(records) != len(specs):
+        raise ValueError(f"time_data has {len(records)} records for {len(specs)} lines")
     data = [(label, *_axis_and_frf(tf, ch, label)) for tf, ch, label in specs]
     if f_range is None:
         ranges = [_default_range(f, df, bands) for _, f, df, _ in data]
@@ -655,7 +849,7 @@ def estimate_overlap(tf_data, channel=0, *, measurement_type='acc', frf_kind='au
     span = (f_lo[0], f_hi[-1]) if fc.size else f_range
 
     lines, inputs = [], []
-    for label, f, df, H in data:
+    for (tf, ch, _), (label, f, df, H), td in zip(specs, data, records):
         sel = (f >= span[0]) & (f < span[1])
         suggested = suggest_measurement_type(H[sel])
         mt = measurement_type
@@ -673,9 +867,12 @@ def estimate_overlap(tf_data, channel=0, *, measurement_type='acc', frf_kind='au
         line = _blank_line(fc.size, label=label, kind=kind, kind_fraction=fraction,
                            polarity_flipped=flipped, measurement_type=mt,
                            suggested_type=suggested)
-        _estimate_line(line, f, Y, rows, fc, f_lo, f_hi, kind, spacing, bands, alpha, tables)
+        noise_Y2 = None if td is None else _noise_y2(tf, ch, td, f, mt, label)
+        _estimate_line(line, f, Y, rows, fc, f_lo, f_hi, kind, spacing, bands, alpha, tables,
+                       noise_Y2=noise_Y2, coherence=_usable_coherence(tf, ch))
+        _fill_mass(line, _line_unit(tf, ch))
         lines.append(line)
-        inputs.append({'f': f, 'Y': Y, 'kind': kind, 'rows': rows})
+        inputs.append({'f': f, 'Y': Y, 'kind': kind, 'rows': rows, 'noise_Y2': noise_Y2})
 
     settings = {'measurement_type': measurement_type, 'frf_kind': frf_kind, 'bands': bands,
                 'f_range': list(f_range), 'spacing': spacing, 'alpha': float(alpha),

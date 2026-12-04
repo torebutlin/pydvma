@@ -179,3 +179,18 @@ def test_correlation_width_rejected_without_correlation():
             b = band_statistics(f, Y, i0, i1, 2**(1/3), kind)
             assert np.isnan(b.w_hz) and np.isnan(b.hw_bins) and np.isnan(b.rho_amp)
             assert np.isnan(b.rho_fit).all()
+
+
+def test_known_noise_floor_raises_the_peak_prominence():
+    from scipy.signal import peak_prominences
+    f, Y = synthetic_frf(0.02, 0.002, (2000, 4500), 0.25, spacing='even',
+                         rng=np.random.default_rng(9))
+    i0, i1 = _rows(f, 2673, 3367)
+    base = band_statistics(f, Y, i0, i1, 2**(1/3), 'point')
+    zero = band_statistics(f, Y, i0, i1, 2**(1/3), 'point', noise_Y2=np.zeros(f.size))
+    assert np.array_equal(zero.peaks, base.peaks)
+    absY = np.abs(Y[i0:i1])
+    level = np.median(peak_prominences(absY, base.peaks)[0]) / 3      # 3*sqrt(noise) = median
+    floor = band_statistics(f, Y, i0, i1, 2**(1/3), 'point', noise_Y2=np.full(f.size, level**2))
+    assert 0 < len(floor.peaks) < len(base.peaks) and set(floor.peaks) <= set(base.peaks)
+    assert np.all(peak_prominences(absY, floor.peaks)[0] > 3 * level)

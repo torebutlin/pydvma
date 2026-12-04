@@ -302,7 +302,7 @@ def _fit_width(lags_hz, rho, w0, min_amp=_MIN_FIT_AMP):
 
 
 def band_statistics(f: np.ndarray, Y: np.ndarray, i0: int, i1: int, ratio: float,
-                    kind: str) -> BandStats:
+                    kind: str, noise_Y2: np.ndarray | None = None) -> BandStats:
     """Statistics of a mobility over one band of rows.
 
     The direct field ``D`` and the local power ``P`` are the sliding
@@ -334,7 +334,10 @@ def band_statistics(f: np.ndarray, Y: np.ndarray, i0: int, i1: int, ratio: float
     Peaks are the maxima of ``|Y|`` (``scipy.signal.find_peaks``) whose
     prominence exceeds ``PEAK_PROMINENCE * sqrt(P)`` and whose width at half
     prominence is at least ``max(1, PEAK_MIN_WIDTH_FRACTION * hw_bins)``
-    bins (1 bin when ``hw_bins`` is not finite).
+    bins (1 bin when ``hw_bins`` is not finite). With a known noise floor
+    ``noise_Y2`` the prominence must also exceed ``3*sqrt(noise_Y2)``, three
+    times the noise's rms ``|Y|`` (a non-finite ``noise_Y2`` bin adds
+    nothing).
 
     Returns a ``BandStats``.
 
@@ -345,6 +348,7 @@ def band_statistics(f: np.ndarray, Y: np.ndarray, i0: int, i1: int, ratio: float
         i1: one past the last row of the band.
         ratio: ratio of the band's upper to lower edge, the sliding window.
         kind: 'point' or 'transfer'.
+        noise_Y2: the noise floor of ``|Y|^2`` on ``f``, or None when it is not known.
 
     Raises:
         ValueError: ``kind`` is not 'point' or 'transfer'.
@@ -402,7 +406,10 @@ def band_statistics(f: np.ndarray, Y: np.ndarray, i0: int, i1: int, ratio: float
     hw_bins = w_hz / df
 
     min_width = max(1.0, PEAK_MIN_WIDTH_FRACTION * hw_bins) if np.isfinite(hw_bins) else 1.0
-    peaks, _ = find_peaks(np.abs(Yb), prominence=PEAK_PROMINENCE * np.sqrt(P),
-                          width=min_width, rel_height=0.5)
+    prominence = PEAK_PROMINENCE * np.sqrt(P)
+    if noise_Y2 is not None:
+        floor = np.asarray(noise_Y2, dtype=float)[i0:i1][keep]
+        prominence = np.fmax(prominence, 3.0 * np.sqrt(floor))
+    peaks, _ = find_peaks(np.abs(Yb), prominence=prominence, width=min_width, rel_height=0.5)
     return BandStats(n, r, s, float(w_hz), float(hw_bins), lags_hz, rho, rho_fit,
                      Y_dir, y2_mean, peaks, float(a))
