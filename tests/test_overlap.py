@@ -443,3 +443,29 @@ def test_line_labels_name_the_test_and_the_column():
                               pooled=True)
     assert [line.label for line in res.lines] == ['plate ch0', 'plate ch1', 'line 2']
     assert res.pooled.label == 'pooled'
+
+
+def test_band_decay_matches_known_damping():
+    f, Y = ov.synthetic_frf(0.1, 0.01, (200, 8000), 0.5, rng=np.random.default_rng(30))
+    res = ov.estimate_overlap(_tf(f, Y), measurement_type='vel', band_decay=True)
+    line = res.lines[0]
+    ok = [i for i in range(len(res.fc)) if line.eta_decay_trusted[i] and 1000 < res.fc[i] < 6000]
+    assert ok and np.median(line.eta_decay[ok]) == pytest.approx(0.01, rel=0.25)
+
+
+def test_band_decay_off_by_default():
+    f, Y = ov.synthetic_frf(0.1, 0.01, (200, 8000), 0.5, rng=np.random.default_rng(31))
+    line = ov.estimate_overlap(_tf(f, Y), measurement_type='vel').lines[0]
+    assert np.all(np.isnan(line.eta_decay)) and not np.any(line.eta_decay_trusted)
+
+
+def test_band_decay_pooled_is_median_of_trusted_members():
+    f, Y = ov.synthetic_frf(0.1, 0.01, (200, 8000), 0.5, rng=np.random.default_rng(30))
+    tf = _tf(f, Y)
+    res = ov.estimate_overlap([(tf, 0), (tf, 0), (tf, 0)], measurement_type='vel',
+                              band_decay=True, pooled=True)
+    one = res.lines[0]
+    assert one.eta_decay_trusted.any()
+    np.testing.assert_array_equal(res.pooled.eta_decay_trusted, one.eta_decay_trusted)
+    np.testing.assert_allclose(res.pooled.eta_decay[one.eta_decay_trusted],
+                               one.eta_decay[one.eta_decay_trusted])

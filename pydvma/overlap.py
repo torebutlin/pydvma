@@ -78,10 +78,12 @@ from scipy.optimize import brentq
 from scipy.signal import detrend
 
 from . import acoustics
-from .analysis import DECAY_TAIL_FRACTION
+from .analysis import DECAY_TAIL_FRACTION, calculate_damping_by_band
 from ._overlap_calib import (BAND_RATIOS, MInversion, _float_array, _interp_last, _solve, _table,
                              alpha_scale, eta_bias, invert_m, load_tables)
 from ._overlap_sim import SPACINGS, synthetic_frf
+from .datastructure import TimeData
+from .options import MySettings
 from ._overlap_stats import (_MIN_FIT_AMP, _RHO_AMP_SIGMAS, _RHO_HALF, ESTIMATOR_VERSION,
                              BandStats, _band_fields, _fit_width, _lorentzian, band_snr,
                              band_statistics, detect_kind, suggest_measurement_type, to_mobility)
@@ -852,6 +854,40 @@ def _fill_mass(line, unit):
             line.M_hi = np.where(good, line.n_hi / four_re, np.nan)
 
 
+def _fill_decay(line, f, Y, fc, f_lo, f_hi, bands):
+    """Fill ``eta_decay`` and ``eta_decay_trusted`` from the band decay of the line's mobility.
+
+    The impulse response is the inverse real FFT of ``Y`` on the one-sided grid
+    0 to ``f[-1]`` at the line's spacing, with the 0 Hz bin, the bins below
+    ``f[0]`` and every non-finite bin set to zero. Its band reverberation times
+    come from ``analysis.calculate_damping_by_band``; each overlap band takes
+    the decay band nearest in log frequency within a sixth of an octave, and
+    ``eta = T60_ETA/(fc*T60)``, trusted when that band's T20 or T30 flag is
+    empty. A record the decay cannot read (``ValueError``) leaves the line NaN.
+    """
+    df = float(f[1] - f[0])
+    idx = np.rint(np.asarray(f) / df).astype(int)
+    spec = np.zeros(int(idx[-1]) + 1, dtype=complex)
+    good = np.isfinite(Y) & (idx > 0)
+    spec[idx[good]] = Y[good]
+    h = np.fft.irfft(spec)
+    td = TimeData(np.arange(h.size) / (2 * f[-1]), h[:, None],
+                  MySettings(fs=2 * f[-1], channels=1))
+    try:
+        out = calculate_damping_by_band(td, n_chan=0, bands=bands,
+                                        f_range=(f_lo[0], f_hi[-1]))
+    except ValueError:
+        return
+    dfc, T60 = np.asarray(out['fc'], dtype=float), np.asarray(out['T60'], dtype=float)
+    if dfc.size == 0:
+        return
+    for k, c in enumerate(fc):
+        j = int(np.argmin(np.abs(np.log2(dfc / c))))
+        if abs(math.log2(dfc[j] / c)) <= 1 / 6 and np.isfinite(T60[j]) and T60[j] > 0:
+            line.eta_decay[k] = T60_ETA / (c * T60[j])
+            line.eta_decay_trusted[k] = not (out['T20_flag'][j] and out['T30_flag'][j])
+
+
 def _majority(regimes):
     """The most common of ``regimes``, ties broken in ``REGIMES`` order, and its count."""
     best = max(REGIMES, key=regimes.count)       # max keeps the first of equal counts
@@ -1041,6 +1077,10 @@ def _pool(lines, line_stats, fc, f_lo, f_hi, spacing, bands, alpha, tables):
                 pool.eta[k] = st.w_hz / c
                 if counted:
                     _from_peaks(pool, k, c, count, len(counted) * B)
+    for k in range(fc.size):
+        trusted = [line.eta_decay[k] for line in lines if line.eta_decay_trusted[k]]
+        if trusted:
+            pool.eta_decay[k], pool.eta_decay_trusted[k] = float(np.median(trusted)), True
     return pool, pooled_stats, lower_bound
 
 
@@ -1210,7 +1250,7 @@ def estimate_overlap(tf_data, channel=0, *, measurement_type='acc', frf_kind='au
         f_range: ``(f_lo, f_hi)`` in Hz, or None for the first bin with UNDER_RESOLVED_BINS bins per half-power width at eta = 0.001 (``3*df/0.001``) up to ``0.45*fs``, fs = 2*f[-1]; from the first positive bin instead when that range holds no whole band; with several lines, the span of their ranges.
         spacing: natural-frequency spacing model of the tables, one of 'wl', 'random' or 'even'.
         alpha: kurtosis of the mode shapes; 3 for Gaussian shapes.
-        band_decay: not implemented yet; must be False.
+        band_decay: True to also fill ``eta_decay`` and ``eta_decay_trusted`` from the band decay of each line's impulse response (``analysis.calculate_damping_by_band``), a cross-check on the other routes; with ``pooled`` the pooled value in a band is the median of the lines' trusted values there.
         pooled: True to also pool the lines into ``OverlapResult.pooled``; they must be of one kind and on one frequency axis.
         modal_data: a ModalData fitted to the same structure, or None. It is a reference only and never changes the headline values: ``n_fit``, ``eta_fit`` and ``fit_count`` are filled in the bands it spans (``f_lo`` at least its lowest ``fn`` and ``f_hi`` at most its highest), whatever their regime; fitted modes in a band stop it being 'empty' for too few peaks; and ``alpha_fit`` with its interval reports the mode-shape kurtosis the fit suggests, which is never used in place of ``alpha``.
         modal_channel: the fit's channel to read, or None for each line's own ``channel``.
@@ -1224,7 +1264,6 @@ def estimate_overlap(tf_data, channel=0, *, measurement_type='acc', frf_kind='au
             ``pooled`` with lines of more than one kind ("pooled needs
             lines of one kind: ...") or on different frequency axes
             ("pooled needs one frequency axis: <label> differs").
-        NotImplementedError: ``band_decay`` is set.
         RuntimeError: the calibration tables are for another estimator version.
     """
     for name, value, known in (('measurement_type', measurement_type, _TYPES + ('auto',)),
@@ -1233,8 +1272,6 @@ def estimate_overlap(tf_data, channel=0, *, measurement_type='acc', frf_kind='au
                                ('spacing', spacing, SPACINGS)):
         if value not in known:
             raise ValueError(f"{name} must be one of {known}, got {value!r}")
-    if band_decay:
-        raise NotImplementedError("estimate_overlap: band_decay not implemented yet")
     tables = load_tables()
 
     specs = _line_specs(tf_data, channel)
@@ -1297,6 +1334,8 @@ def estimate_overlap(tf_data, channel=0, *, measurement_type='acc', frf_kind='au
                                tables, noise_Y2=noise_Y2, noise_why=why,
                                gated=noise_Y2 is not None or coherence is not None)
         _fill_mass(line, _line_unit(tf, ch))
+        if band_decay and fc.size:
+            _fill_decay(line, f, Y, fc, f_lo, f_hi, bands)
         lines.append(line)
         line_stats.append(stats)
         inputs.append({'f': f, 'Y': Y, 'kind': kind, 'rows': rows, 'noise_Y2': noise_Y2,
