@@ -42,8 +42,9 @@ headline values come from:
 - ``'noise'``: the band is at the noise floor; no headline values.
 
 Several FRFs of one structure are estimated each, and with ``pooled=True``
-also together: the band statistics are averaged over the lines and the
-overlap's interval comes from a bootstrap over the lines. ``evidence``
+also together: the fluctuation statistics are the medians over the lines
+(the calibration curves are medians), the correlation is their mean, and
+the overlap's interval comes from a bootstrap over the lines. ``evidence``
 returns the arrays behind one band's estimate (correlation, calibration
 curve, peaks) for the app's evidence view.
 
@@ -78,8 +79,8 @@ from scipy.signal import detrend
 
 from . import acoustics
 from .analysis import DECAY_TAIL_FRACTION
-from ._overlap_calib import (BAND_RATIOS, _interp_last, _table, alpha_scale, eta_bias, invert_m,
-                             load_tables)
+from ._overlap_calib import (BAND_RATIOS, MInversion, _float_array, _interp_last, _solve, _table,
+                             alpha_scale, eta_bias, invert_m, load_tables)
 from ._overlap_sim import SPACINGS, synthetic_frf
 from ._overlap_stats import (_MIN_FIT_AMP, _RHO_AMP_SIGMAS, _RHO_HALF, ESTIMATOR_VERSION,
                              BandStats, _band_fields, _fit_width, _lorentzian, band_snr,
@@ -427,7 +428,7 @@ class _BandFit:
     settled: bool
 
 
-def _fit_band(st, fc, B, count, kind, spacing, bands, alpha, tables):
+def _fit_band(st, fc, B, count, kind, spacing, bands, alpha, tables, *, invert=None):
     """Table-corrected loss factor and the variance inversion of one band.
 
     The loss factor solves ``eta = w/(f_c*q50(m(R), R))`` with
@@ -441,6 +442,10 @@ def _fit_band(st, fc, B, count, kind, spacing, bands, alpha, tables):
     above when any of them is a lower bound. A percentile whose root cannot
     be bracketed takes the last iterate of up to ``MAX_ITER`` passes of the
     plain iteration, and ``settled`` is False.
+
+    ``invert``, a function of ``R`` returning an ``MInversion``, replaces the
+    variance route's ``invert_m`` of ``st.r`` (a pooled band reads a median
+    over lines off the median curve).
     """
     nan = float('nan')
     kw = dict(kind=kind, spacing=spacing, bands=bands, tables=tables)
@@ -448,8 +453,9 @@ def _fit_band(st, fc, B, count, kind, spacing, bands, alpha, tables):
     x0 = math.log(w / fc)
     widths = _table(tables, kind, spacing, bands)['w']
 
-    def invert(R):
-        return invert_m(st.r, R, which='r', alpha=alpha, **kw)
+    if invert is None:
+        def invert(R):
+            return invert_m(st.r, R, which='r', alpha=alpha, **kw)
 
     def target(x, qi):
         """``ln(w/(f_c*q))`` at ``eta = e^x``, ``q`` the ``qi``-th bias percentile."""
@@ -852,65 +858,134 @@ def _majority(regimes):
     return best, regimes.count(best)
 
 
-def _mean_stats(stats):
-    """``BandStats`` of one band pooled over lines on one frequency axis.
-
-    ``r``, ``s``, ``Y_dir``, ``y2_mean`` and ``rho`` are means weighted by the
-    lines' bin counts, ``rho`` over the lags every line has. The width is
-    refitted to the mean ``rho`` as ``band_statistics`` fits one line's: from
-    the first lag below one half, with the amplitude threshold of the pooled
-    bins, ``3/sqrt(n_bins)``. ``n_bins`` is the lines' total; ``peaks`` is
-    empty.
-    """
-    weights = np.array([st.n_bins for st in stats], dtype=float)
-
-    def mean(values):
-        return np.average(np.asarray(values), axis=0, weights=weights)
-
+def _pooled_rho(stats, weights):
+    """The mean autocorrelation of ``stats`` weighted by ``weights``, over the lags every
+    line has, and the Lorentzian refitted to it as ``band_statistics`` fits one line's:
+    from the first lag below one half, with the amplitude threshold of the pooled bins,
+    ``3/sqrt(sum(weights))``. Returns ``(lags_hz, rho, w_hz, a)``."""
     nan = float('nan')
     L = min(st.lags_hz.size for st in stats)
     lags = stats[0].lags_hz[:L]
-    rho = mean([st.rho[:L] for st in stats]) if L else np.zeros(0)
-    w_hz = a = hw_bins = nan
-    if L:
-        below = np.flatnonzero(rho < _RHO_HALF)
-        k0 = int(below[0]) + 1 if below.size else L
-        min_amp = max(_MIN_FIT_AMP, _RHO_AMP_SIGMAS / math.sqrt(weights.sum()))
-        w_hz, a = _fit_width(lags, rho, k0 * lags[0], min_amp)
-        hw_bins = w_hz / lags[0]
-    rho_fit = _lorentzian(lags, a, w_hz) if np.isfinite(w_hz) else np.full(L, nan)
-    return BandStats(int(weights.sum()), float(mean([st.r for st in stats])),
-                     float(mean([st.s for st in stats])), float(w_hz), float(hw_bins), lags, rho,
-                     rho_fit, complex(mean([st.Y_dir for st in stats])),
-                     float(mean([st.y2_mean for st in stats])), np.zeros(0, dtype=int), float(a))
+    if not L:
+        return lags, np.zeros(0), nan, nan
+    rho = np.average([st.rho[:L] for st in stats], axis=0, weights=weights)
+    below = np.flatnonzero(rho < _RHO_HALF)
+    k0 = int(below[0]) + 1 if below.size else L
+    min_amp = max(_MIN_FIT_AMP, _RHO_AMP_SIGMAS / math.sqrt(np.sum(weights)))
+    w_hz, a = _fit_width(lags, rho, k0 * lags[0], min_amp)
+    return lags, rho, w_hz, a
+
+
+def _mean_stats(stats):
+    """``BandStats`` of one band pooled over lines on one frequency axis.
+
+    ``r`` and ``s`` are the medians over the lines: the tables' curves are
+    medians, and the median of N lines estimates the median curve, where
+    the mean of a heavy-tailed ``r`` (a transfer FRF's is) lies above it and
+    would read ``m`` low. ``Y_dir``, ``y2_mean`` and ``rho`` are means
+    weighted by the lines' bin counts, and the width is refitted to the mean
+    ``rho`` (``_pooled_rho``). ``n_bins`` is the lines' total; ``peaks`` is
+    empty.
+    """
+    nan = float('nan')
+    weights = np.array([st.n_bins for st in stats], dtype=float)
+    lags, rho, w_hz, a = _pooled_rho(stats, weights)
+    hw_bins = w_hz / lags[0] if lags.size else nan
+    rho_fit = _lorentzian(lags, a, w_hz) if np.isfinite(w_hz) else np.full(lags.size, nan)
+    return BandStats(int(weights.sum()), float(np.median([st.r for st in stats])),
+                     float(np.median([st.s for st in stats])), float(w_hz), float(hw_bins), lags,
+                     rho, rho_fit, complex(np.average([st.Y_dir for st in stats], weights=weights)),
+                     float(np.average([st.y2_mean for st in stats], weights=weights)),
+                     np.zeros(0, dtype=int), float(a))
+
+
+def _median_read(stat, R, kind, spacing, bands, alpha, tables):
+    """A median of ``r`` over lines read off the median curve of the ``r`` table at ``R``.
+
+    The curve is read as ``invert_m`` reads it (``_curves``). ``m`` is where
+    it meets ``stat``, and ``lo = m = hi``: the interval comes from the
+    bootstrap over the lines. At or below the curve at the largest m (its
+    flat part) ``m`` is a lower bound: ``lower_bound`` is True, ``m = lo``
+    is the largest m and ``hi`` is inf. ``in_domain`` as ``invert_m``'s.
+    Returns an ``MInversion``, all NaN when ``stat`` or ``R`` is NaN or the
+    curve has fewer than two finite m.
+    """
+    nan = float('nan')
+    q50 = _curves(tables, kind, spacing, bands, alpha, R)[1]
+    keep = np.isfinite(q50)
+    if math.isnan(stat) or keep.sum() < 2:
+        return MInversion(nan, nan, nan, False, False)
+    mg, q50 = _float_array(tables['m_grid'])[keep], q50[keep]
+    Rg = tables['R_grid']
+    in_domain = bool(Rg[0] <= R <= Rg[-1]) and not stat > q50[0]
+    if stat <= q50[-1]:
+        return MInversion(float(mg[-1]), float(mg[-1]), math.inf, True, in_domain)
+    m = _solve(mg, q50, stat)
+    return MInversion(m, m, m, False, in_domain)
+
+
+def _percentile(x, q):
+    """The ``q``-th percentile of ``x`` by linear interpolation, ``x`` possibly holding inf;
+    inf when the interpolation reaches an inf."""
+    x = np.sort(x)
+    pos = q / 100 * (x.size - 1)
+    i = int(math.floor(pos))
+    t = pos - i
+    if t == 0:
+        return float(x[i])
+    if math.isinf(x[i + 1]):
+        return math.inf
+    return float(x[i] + (x[i + 1] - x[i]) * t)
 
 
 def _bootstrap_m(stats, R, kind, spacing, bands, alpha, tables):
-    """16th and 84th percentiles of the overlap over ``BOOTSTRAP_DRAWS`` resamplings of lines.
+    """16th and 84th percentiles of the pooled overlap over ``BOOTSTRAP_DRAWS`` line resamplings.
 
     Each draw takes the lines with replacement (``default_rng(0)``) and
-    inverts their bin-weighted mean ``r`` at the fixed ``R``; a draw's
-    overlap is ``invert_m``'s ``m``, its lower bound when the draw gives one.
-    Returns ``(nan, nan)`` when no draw inverts.
+    reads the median of their ``r`` off the median curve at the pooled
+    ``R`` (``_median_read``); a draw on the curve's flat part counts as
+    inf. The width, and so ``eta`` and ``R``, are held: refitting the width
+    and solving ``eta`` again in every draw cost about 3 s more on eight
+    lines, and held the truth about as often.
+    Returns ``(nan, nan)`` when no draw reads.
     """
+    nan = float('nan')
     rng = np.random.default_rng(0)
     r = np.array([st.r for st in stats])
-    weights = np.array([st.n_bins for st in stats], dtype=float)
-    m = np.empty(BOOTSTRAP_DRAWS)
+    draws = np.full(BOOTSTRAP_DRAWS, nan)
     for d in range(BOOTSTRAP_DRAWS):
-        w = np.bincount(rng.integers(0, r.size, r.size), minlength=r.size) * weights
-        m[d] = invert_m(w @ r / w.sum(), R, which='r', kind=kind, spacing=spacing, bands=bands,
-                        alpha=alpha, tables=tables).m
-    m = m[np.isfinite(m)]
-    if not m.size:
-        return float('nan'), float('nan')
-    lo, hi = np.percentile(m, [16, 84])
-    return float(lo), float(hi)
+        counts = np.bincount(rng.integers(0, r.size, r.size), minlength=r.size)
+        inv = _median_read(float(np.median(np.repeat(r, counts))), R, kind, spacing, bands, alpha,
+                           tables)
+        draws[d] = math.inf if inv.lower_bound else inv.m
+    draws = draws[~np.isnan(draws)]
+    if not draws.size:
+        return nan, nan
+    return _percentile(draws, 16), _percentile(draws, 84)
+
+
+def _pooled_fit(fit, lo, hi, m_max):
+    """``fit`` with the bootstrap's interval ``(lo, hi)`` around its median reading.
+
+    ``hi`` inf makes ``m`` a lower bound. A reading on the flat part is a
+    lower bound with ``m = lo`` (the largest m, ``m_max``, when ``lo`` is
+    inf too). The interval is widened to hold ``m``.
+    """
+    inv = fit.inv
+    if inv.lower_bound:
+        m = lo if math.isfinite(lo) else m_max
+    else:
+        m = inv.m
+    lower_bound = inv.lower_bound or math.isinf(hi)
+    m_lo, m_hi = min(lo, m), max(hi, m)
+    return replace(fit, inv=MInversion(m, m_lo, m_hi, lower_bound, inv.in_domain),
+                   m_lo=m_lo, m_hi=m_hi)
 
 
 def _pool(lines, line_stats, fc, f_lo, f_hi, spacing, bands, alpha, tables):
-    """The pooled ``LineResult`` of ``lines`` (one kind, one axis) and its ``BandStats``
-    per band (None where no line has statistics outside 'noise')."""
+    """The pooled ``LineResult`` of ``lines`` (one kind, one axis), its ``BandStats`` per
+    band (None where no line has statistics outside 'noise'), and per band whether the
+    variance route's pooled ``m`` is a lower bound."""
     nan = float('nan')
     kind = lines[0].kind
     types = {line.measurement_type for line in lines}
@@ -918,6 +993,7 @@ def _pool(lines, line_stats, fc, f_lo, f_hi, spacing, bands, alpha, tables):
                        polarity_flipped=False, suggested_type=None,
                        measurement_type=types.pop() if len(types) == 1 else '')
     pooled_stats = [None] * fc.size
+    lower_bound = [False] * fc.size
     for k in range(fc.size):
         c, B = fc[k], f_hi[k] - f_lo[k]
         regime, votes = _majority([line.regime[k] for line in lines])
@@ -939,13 +1015,19 @@ def _pool(lines, line_stats, fc, f_lo, f_hi, spacing, bands, alpha, tables):
                 etas = [line.eta_fit[k] for line in counted if np.isfinite(line.eta_fit[k])]
                 pool.eta_fit[k] = np.mean(etas) if etas else nan
         if regime in ('statistical', 'separate') and st is not None and np.isfinite(st.w_hz):
-            fit = _fit_band(st, c, B, count / len(counted), kind, spacing, bands, alpha, tables)
-            if fit.informative and len(members) >= 3:
+            several, n_count = len(members) >= 3, count / len(counted)
+
+            def median_read(R, r=st.r):
+                return _median_read(r, R, kind, spacing, bands, alpha, tables)
+
+            fit = _fit_band(st, c, B, n_count, kind, spacing, bands, alpha, tables,
+                            invert=median_read if several else None)
+            if several and fit.informative:
                 lo, hi = _bootstrap_m([line_stats[i][k] for i in members], fit.R, kind, spacing,
                                       bands, alpha, tables)
-                if np.isfinite(lo):
-                    fit = replace(fit, m_lo=min(lo, fit.inv.m),
-                                  m_hi=math.inf if fit.inv.lower_bound else max(hi, fit.inv.m))
+                if not math.isnan(lo):
+                    fit = _pooled_fit(fit, lo, hi, float(tables['m_grid'][-1]))
+            lower_bound[k] = bool(fit.informative and fit.inv.lower_bound)
             _settle(pool, k, fit, st.s, count, c, B, kind, spacing, bands, alpha, tables,
                     lines=len(counted), statistical=regime == 'statistical', note=note)
         elif regime in ('statistical', 'separate'):
@@ -957,7 +1039,7 @@ def _pool(lines, line_stats, fc, f_lo, f_hi, spacing, bands, alpha, tables):
             pool.reason[k] = '; '.join(filter(None, (note, max(reasons, key=reasons.count))))
             if regime == 'under-resolved' and st is not None:
                 pool.eta[k] = st.w_hz / c
-    return pool, pooled_stats
+    return pool, pooled_stats, lower_bound
 
 
 def estimate_overlap(tf_data, channel=0, *, measurement_type='acc', frf_kind='auto',
@@ -1052,10 +1134,14 @@ def estimate_overlap(tf_data, channel=0, *, measurement_type='acc', frf_kind='au
     'pooled'. In each band:
 
     - the lines that enter are those with statistics (at least
-      ``MIN_BAND_BINS`` bins) outside 'noise'. Their ``r``, ``s``,
-      ``Y_dir`` and correlation ``rho`` are averaged, weighted by bin count
-      (``rho`` over the lags every line has), and the width ``w`` is
-      refitted to the mean ``rho``. ``n_bins`` is their total;
+      ``MIN_BAND_BINS`` bins) outside 'noise'. Their ``r`` and ``s`` are
+      the medians over the lines: the tables' curves are medians of one
+      line's statistic, and the median of N lines estimates that median,
+      while the mean of a heavy-tailed ``r`` (a transfer FRF's) lies above
+      it and would read ``m`` low. Their ``Y_dir`` and correlation ``rho``
+      are averaged, weighted by bin count (``rho`` over the lags every line
+      has), and the width ``w`` is refitted to the mean ``rho``.
+      ``n_bins`` is their total;
       ``peak_count`` and ``fit_count`` are totals over the lines whose
       peaks were counted, ``n_peaks`` and ``n_fit`` divide those by the
       lines' bands together, and ``eta_fit`` is their mean;
@@ -1064,24 +1150,34 @@ def estimate_overlap(tf_data, channel=0, *, measurement_type='acc', frf_kind='au
       an 'empty', 'noise' or 'under-resolved' band, those lines' commonest
       reason). A pooled
       'statistical' or 'separate' band solves rule 6 on the pooled
-      statistics: ``eta`` is the fixed point with the pooled ``w`` and ``m``
-      the inversion of the mean ``r``. A pooled ``m`` needs the majority
+      statistics: ``eta`` is the fixed point with the pooled ``w``, and
+      ``m`` the inversion of the median ``r`` at ``R(eta)``. A pooled ``m``
+      needs the majority
       'statistical' and passes the same checks as one line's (``R`` in the
       tables, ``m`` not below them, ``m*R >= MIN_EXPECTED_MODES``); failing
       them, or with a 'separate' majority, the band is 'separate' (or
       'empty') as for one line, with ``n`` from the peaks of all the lines,
       ``sum(count)/(n_lines*B)``, and the interval
       ``(sum(count) -/+ sqrt(sum(count)))/(n_lines*B)``;
-    - with at least 3 lines in the band, the variance route's interval
-      (``m_lo``, ``m_hi``, and so ``n_lo``, ``n_hi``) is the 16th to 84th
-      percentile of the inverted ``m`` over ``BOOTSTRAP_DRAWS`` resamplings
-      of those lines with replacement (``default_rng(0)`` in each band),
-      each inverting its bin-weighted mean ``r`` at the pooled ``R``
-      (``invert_m``'s ``m``, its lower bound when the draw gives one).
-      ``w``, and so ``eta`` and ``R``, are held at their pooled values, so
-      ``eta`` keeps the table's interval. With fewer than 3 lines, or for
-      route 3's ``m_reim``, the intervals are the tables', as for one line.
-      A pooled ``m`` that is a lower bound keeps ``m_hi`` inf;
+    - with at least 3 lines in the band, the median ``r`` is read off the
+      table's median curve alone (as ``invert_m`` reads it), both in the
+      fixed point and for ``m``; the 16th and 84th percentile curves
+      describe one line's spread, not a median's. The variance route's
+      interval (``m_lo``, ``m_hi``, and so ``n_lo``, ``n_hi``) is the 16th
+      to 84th percentile over ``BOOTSTRAP_DRAWS`` resamplings of those
+      lines with replacement (``default_rng(0)`` in each band), each
+      reading its median ``r`` off the median curve at the pooled ``R``; a
+      draw on the curve's flat part (at or below its value at the largest
+      m) counts as inf. An inf 84th percentile makes ``m_hi`` inf and ``m``
+      a lower bound; a pooled median on the flat part makes ``m`` a lower
+      bound equal to the 16th percentile (the largest tabulated m when that
+      is inf too). The interval is widened to hold ``m``. ``w``, and so
+      ``eta`` and ``R``, are held at their pooled values in the draws, so
+      ``eta`` keeps the table's interval: refitting the width and solving
+      ``eta`` in every draw cost about 3 s more on eight lines, and held
+      the truth about as often. With fewer than 3 lines the median ``r`` is
+      inverted as one line's (``invert_m``), with the tables' interval; so
+      is route 3's ``m_reim`` from the median ``s``;
     - an 'under-resolved' majority gives ``eta = w/f_c`` and no headline
       values; an 'empty' or 'noise' majority none;
     - the mass uses the pooled ``n`` and ``Y_dir`` when the lines share one
@@ -1196,14 +1292,15 @@ def estimate_overlap(tf_data, channel=0, *, measurement_type='acc', frf_kind='au
         inputs.append({'f': f, 'Y': Y, 'kind': kind, 'rows': rows, 'noise_Y2': noise_Y2,
                        'stats': stats, 'fit_fn': fit_fn})
 
-    pool = pooled_stats = None
+    pool = pooled_stats = pooled_lower = None
     if pooled:
         if len({line.kind for line in lines}) > 1:
             point, transfer = (', '.join(repr(line.label) for line in lines if line.kind == name)
                                for name in ('point', 'transfer'))
             raise ValueError(f"pooled needs lines of one kind: {point} are point, "
                              f"{transfer} are transfer")
-        pool, pooled_stats = _pool(lines, line_stats, fc, f_lo, f_hi, spacing, bands, alpha, tables)
+        pool, pooled_stats, pooled_lower = _pool(lines, line_stats, fc, f_lo, f_hi, spacing, bands,
+                                                 alpha, tables)
         units = {_line_unit(tf, ch) for tf, ch, _ in specs}
         if not pool.measurement_type:
             pool.mass_reason = 'the lines are measured as different types'
@@ -1217,7 +1314,8 @@ def estimate_overlap(tf_data, channel=0, *, measurement_type='acc', frf_kind='au
                 'band_decay': bool(band_decay), 'pooled': bool(pooled),
                 'estimator_version': ESTIMATOR_VERSION}
     return OverlapResult(fc, f_lo, f_hi, bands, settings, lines, pool,
-                         _inputs={'lines': inputs, 'pooled': pooled_stats})
+                         _inputs={'lines': inputs, 'pooled': pooled_stats,
+                                  'pooled_lower_bound': pooled_lower})
 
 
 def _curves(tables, kind, spacing, bands, alpha, R):
@@ -1228,8 +1326,7 @@ def _curves(tables, kind, spacing, bands, alpha, R):
     out = np.full((3, len(tables['m_grid'])), np.nan)
     if not np.isfinite(R):
         return out
-    Q = _interp_last(np.asarray(_table(tables, kind, spacing, bands)['r'], dtype=float),
-                     tables['R_grid'], R)
+    Q = _interp_last(_float_array(_table(tables, kind, spacing, bands)['r']), tables['R_grid'], R)
     Q = np.fmin.accumulate(Q, axis=1)
     keep = np.all(np.isfinite(Q), axis=0)
     if keep.sum() >= 2:
@@ -1248,9 +1345,10 @@ def evidence(result: OverlapResult, band_index: int, line: int | str = 0) -> dic
 
     For a line, the arrays are those of its ``band_statistics``. For
     ``'pooled'``, ``rho`` is the bin-weighted mean over the lines that
-    entered the pooled band, with its refitted Lorentzian, and ``mag_db``
-    the power mean of ``|Y|^2`` over all the lines; no peaks are counted on
-    it, and the fitted modes are those of line 0.
+    entered the pooled band, with its refitted Lorentzian, ``stat`` the
+    median ``r`` over them, and ``mag_db`` the power mean of ``|Y|^2`` over
+    all the lines; no peaks are counted on it, and the fitted modes are
+    those of line 0.
 
     The curve is the ``r`` table for the line's kind at the band's final
     ``R = (f_hi - f_lo)/(eta*f_c)``, made non-increasing in m and rescaled
@@ -1270,8 +1368,9 @@ def evidence(result: OverlapResult, band_index: int, line: int | str = 0) -> dic
     - ``m``, ``m_lo``, ``m_hi``: the variance route's overlap ``m_var`` and
       its interval (the headline ``m`` in a 'statistical' band), NaN when
       the variance gives none;
-    - ``lower_bound``: True when ``stat`` lies on the curve's flat part, so
-      ``m`` is a lower bound;
+    - ``lower_bound``: True when ``m`` is a lower bound: ``stat`` lies on
+      the curve's flat part (for a pooled band of at least 3 lines, on the
+      median curve's, or the bootstrap's 84th percentile is inf);
     - ``f``, ``mag_db``: the band's bins in Hz and ``20*log10|Y|`` there;
     - ``peaks``: indices into ``f`` of the counted peaks;
     - ``fit_fn``: the fitted natural frequencies in the band, in Hz;
@@ -1329,9 +1428,12 @@ def evidence(result: OverlapResult, band_index: int, line: int | str = 0) -> dic
     others = {sp: _curves(tables, lr.kind, sp, result.bands, alpha, R)[1]
               for sp in SPACINGS if sp != spacing}
     m = float(lr.m_var[k])
-    lower_bound = bool(np.isfinite(m) and invert_m(
-        lr.r[k], R, which='r', kind=lr.kind, spacing=spacing, bands=result.bands, alpha=alpha,
-        tables=tables).lower_bound)
+    if lr is result.pooled:
+        lower_bound = bool(np.isfinite(m) and result._inputs['pooled_lower_bound'][k])
+    else:
+        lower_bound = bool(np.isfinite(m) and invert_m(
+            lr.r[k], R, which='r', kind=lr.kind, spacing=spacing, bands=result.bands, alpha=alpha,
+            tables=tables).lower_bound)
     empty = np.zeros(0)
     return {'lags_hz': empty if st is None else st.lags_hz,
             'rho': empty if st is None else st.rho,

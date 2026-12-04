@@ -420,6 +420,32 @@ class MInversion:
     in_domain: bool
 
 
+_ARRAYS = {}
+_ARRAYS_MAX = 256
+
+
+def _float_array(values):
+    """``values`` (a grid or table of the tables, nested lists) as a read-only float array.
+
+    Memoised by the identity of ``values``, since the inversion runs many
+    times per band and rebuilding the array each time showed in a
+    bootstrap. The cache keeps a reference to ``values``, so its id is not
+    reused while cached; a table is treated as read-only once it has been
+    read. An array is converted afresh and not cached.
+    """
+    if isinstance(values, np.ndarray):
+        return np.asarray(values, dtype=float)
+    hit = _ARRAYS.get(id(values))
+    if hit is not None and hit[0] is values:
+        return hit[1]
+    if len(_ARRAYS) >= _ARRAYS_MAX:
+        _ARRAYS.clear()
+    out = np.array(values, dtype=float)
+    out.flags.writeable = False
+    _ARRAYS[id(values)] = (values, out)
+    return out
+
+
 def _table(t, kind, spacing, bands):
     key = f'{kind}|{spacing}|{bands}'
     if key not in t['tables']:
@@ -433,7 +459,7 @@ def _interp_last(Q, grid, x):
 
     Only the two nodes around ``x`` are read, so NaN elsewhere stays out.
     """
-    grid = np.asarray(grid, dtype=float)
+    grid = _float_array(grid)
     if grid.size == 1:
         return Q[..., 0]
     lg = np.log(grid)
@@ -515,9 +541,9 @@ def invert_m(stat: float, R: float, *, which: str, kind: str, spacing: str, band
     nan = float('nan')
     if math.isnan(stat) or math.isnan(R):
         return MInversion(nan, nan, nan, False, False)
-    mg = np.asarray(t['m_grid'], dtype=float)
-    Rg = np.asarray(t['R_grid'], dtype=float)
-    Q = _interp_last(np.asarray(tab[which], dtype=float), Rg, R)     # (3, n_m)
+    mg = _float_array(t['m_grid'])
+    Rg = _float_array(t['R_grid'])
+    Q = _interp_last(_float_array(tab[which]), Rg, R)     # (3, n_m)
     Q = np.fmin.accumulate(Q, axis=1)          # non-increasing in m, NaN ignored
     keep = np.all(np.isfinite(Q), axis=0)
     if keep.sum() < 2:
@@ -562,6 +588,6 @@ def eta_bias(m: float, R: float, *, kind: str, spacing: str, bands: str,
     tab = _table(t, kind, spacing, bands)
     if math.isnan(m) or math.isnan(R):
         return (float('nan'),) * 3
-    W = _interp_last(np.asarray(tab['w'], dtype=float), t['R_grid'], R)   # (3, n_m)
+    W = _interp_last(_float_array(tab['w']), t['R_grid'], R)   # (3, n_m)
     w = _interp_last(W, t['m_grid'], m)
     return tuple(float(v) for v in w)

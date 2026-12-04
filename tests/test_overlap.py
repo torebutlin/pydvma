@@ -344,6 +344,17 @@ def test_pooled_bootstrap_interval_holds_the_pooled_m():               # R39
         assert two.m_lo[i] == pytest.approx(one.m_lo[i]) and two.m_hi[i] == pytest.approx(one.m_hi[i])
         assert three.m_lo[i] == pytest.approx(three.m[i]) == pytest.approx(three.m_hi[i])
 
+def test_pooled_transfer_reads_the_median_r():                          # R40
+    res = ov.estimate_overlap(_lines(8), measurement_type='vel', pooled=True)
+    pool = res.pooled
+    k = int(np.argmin(np.abs(res.fc - 2000)))
+    assert pool.regime[k] == 'statistical'
+    assert pool.r[k] == np.median([line.r[k] for line in res.lines])
+    assert pool.m_lo[k] <= 2.0 <= pool.m_hi[k]              # true m = n*eta*f_c = 0.1*0.01*2000
+    for i, g in enumerate(pool.regime):          # an open 84th percentile is a lower bound
+        if g == 'statistical' and np.isinf(pool.m_hi[i]):
+            assert pool.m_lower_bound[i]
+
 def test_evidence_for_pooled():
     fn = np.arange(600, 7900, 10.0)
     md = _modal(fn, np.full(fn.size, 0.005), np.ones(fn.size))
