@@ -598,6 +598,65 @@ def _resolve_type(suggested, frf_kind):
     return suggested if suggested is not None and frf_kind != 'transfer' else 'acc'
 
 
+def _fit_modes(modal_data, channel):
+    """``(fn, zeta, c)`` of a ModalData for one channel: Hz, damping ratios, ``a*cos(p)``.
+
+    Raises ValueError when ``channel`` is not a channel of the fit.
+    """
+    fn = np.atleast_1d(np.asarray(modal_data.fn, dtype=float))
+    zn = np.atleast_1d(np.asarray(modal_data.zn, dtype=float))
+    if not fn.size:
+        return fn, zn, fn
+    an = np.asarray(modal_data.an, dtype=float).reshape(fn.size, -1)
+    pn = np.asarray(modal_data.pn, dtype=float).reshape(fn.size, -1)
+    if not 0 <= channel < an.shape[1]:
+        raise ValueError(f"modal_channel {channel} is not a channel of modal_data "
+                         f"({an.shape[1]} channels)")
+    return fn, zn, an[:, channel] * np.cos(pn[:, channel])
+
+
+def _fill_fit(line, fit, f_lo, f_hi):
+    """Fill ``n_fit``, ``eta_fit`` and ``fit_count`` in the bands the fit spans."""
+    fn, zn, _ = fit
+    if not fn.size:
+        return
+    for k in range(len(f_lo)):
+        if f_lo[k] < fn.min() or f_hi[k] > fn.max():
+            continue
+        inside = (fn >= f_lo[k]) & (fn < f_hi[k])
+        line.fit_count[k] = inside.sum()
+        line.n_fit[k] = inside.sum() / (f_hi[k] - f_lo[k])
+        line.eta_fit[k] = 2 * zn[inside].mean() if inside.any() else float('nan')
+
+
+def _fill_alpha(line, fit):
+    """Fill ``alpha_fit``, its 16/84 percentile bootstrap interval and mode count.
+
+    ``alpha`` is ``mean(c^2)/mean(c)^2`` for a point FRF and
+    ``sqrt(mean(c^4)/mean(c^2)^2)`` for a transfer FRF, over the modes'
+    signed real constants ``c``; NaN with fewer than 4 modes. A report
+    only: it is never fed back into the estimate.
+    """
+    c = fit[2]
+    line.alpha_fit_modes = int(c.size)
+    if c.size < 4:
+        return
+
+    def alpha(x):
+        if line.kind == 'point':
+            return np.mean(x ** 2) / np.mean(x) ** 2
+        return math.sqrt(np.mean(x ** 4) / np.mean(x ** 2) ** 2)
+
+    with np.errstate(all='ignore'):
+        line.alpha_fit = float(alpha(c))
+        rng = np.random.default_rng(0)
+        draws = np.array([alpha(c[rng.integers(0, c.size, c.size)])
+                          for _ in range(BOOTSTRAP_DRAWS)])
+    draws = draws[np.isfinite(draws)]
+    if draws.size:
+        line.alpha_fit_lo, line.alpha_fit_hi = (float(v) for v in np.percentile(draws, [16, 84]))
+
+
 def _estimate_line(line, f, Y, rows, fc, f_lo, f_hi, kind, spacing, bands, alpha, tables,
                    noise_Y2=None, noise_why=None, gated=False):
     """Fill ``line``'s per-band values: statistics, regime, routes 1 to 4, headline values.
@@ -790,7 +849,8 @@ def estimate_overlap(tf_data, channel=0, *, measurement_type='acc', frf_kind='au
        everywhere (one frame's coherence is 1 and is ignored): the band
        median is below ``COHERENCE_MIN``;
     3. no measurable correlation width: 'empty';
-    4. fewer than ``MIN_PEAKS`` peaks and no fitted modes: 'empty';
+    4. fewer than ``MIN_PEAKS`` peaks and no fitted modes in the band: 'empty'
+       (fitted modes let the band go on to the next steps);
     5. correlation half-width under ``UNDER_RESOLVED_BINS`` bins:
        'under-resolved' (``eta = w/f_c``, uncorrected and with no interval;
        ``n`` from the peak count). Without a time record or a usable
@@ -850,8 +910,8 @@ def estimate_overlap(tf_data, channel=0, *, measurement_type='acc', frf_kind='au
         alpha: kurtosis of the mode shapes; 3 for Gaussian shapes.
         band_decay: not implemented yet; must be False.
         pooled: not implemented yet; must be False.
-        modal_data: not implemented yet; must be None.
-        modal_channel: not used yet.
+        modal_data: a ModalData fitted to the same structure, or None. It is a reference only and never changes the headline values: ``n_fit``, ``eta_fit`` and ``fit_count`` are filled in the bands it spans (``f_lo`` at least its lowest ``fn`` and ``f_hi`` at most its highest), whatever their regime; fitted modes in a band stop it being 'empty' for too few peaks; and ``alpha_fit`` with its interval reports the mode-shape kurtosis the fit suggests, which is never used in place of ``alpha``.
+        modal_channel: the fit's channel to read, or None for each line's own ``channel``.
         time_data: the impulse record the TF was computed from, as one frame of the whole record: a TimeData for every line, a list of TimeData (or None) aligned with the lines, or None for no noise gate from a time record. The noise floor is taken from the response's last DECAY_TAIL_FRACTION of the record with its linear trend (offset and slope) removed, so a DC-coupled channel's offset or a settling drift does not count as noise.
 
     Raises:
@@ -859,8 +919,7 @@ def estimate_overlap(tf_data, channel=0, *, measurement_type='acc', frf_kind='au
             or ``spacing``, a line whose frequency axis is not uniform, a
             ``time_data`` list whose length is not the number of lines, or
             a time record without the line's response or force column.
-        NotImplementedError: ``band_decay``, ``pooled`` or ``modal_data``
-            is set.
+        NotImplementedError: ``band_decay`` or ``pooled`` is set.
         RuntimeError: the calibration tables are for another estimator version.
     """
     for name, value, known in (('measurement_type', measurement_type, _TYPES + ('auto',)),
@@ -869,8 +928,7 @@ def estimate_overlap(tf_data, channel=0, *, measurement_type='acc', frf_kind='au
                                ('spacing', spacing, SPACINGS)):
         if value not in known:
             raise ValueError(f"{name} must be one of {known}, got {value!r}")
-    pending = [name for name, on in (('band_decay', band_decay), ('pooled', pooled),
-                                     ('modal_data', modal_data is not None)) if on]
+    pending = [name for name, on in (('band_decay', band_decay), ('pooled', pooled)) if on]
     if pending:
         raise NotImplementedError(f"estimate_overlap: {', '.join(pending)} not implemented yet")
     tables = load_tables()
@@ -921,6 +979,10 @@ def estimate_overlap(tf_data, channel=0, *, measurement_type='acc', frf_kind='au
                            polarity_flipped=flipped, measurement_type=mt,
                            suggested_type=suggested)
         line.snr_db = snr
+        if modal_data is not None:
+            fit = _fit_modes(modal_data, ch if modal_channel is None else int(modal_channel))
+            _fill_fit(line, fit, f_lo, f_hi)
+            _fill_alpha(line, fit)
         _estimate_line(line, f, Y, rows, fc, f_lo, f_hi, kind, spacing, bands, alpha, tables,
                        noise_Y2=noise_Y2, noise_why=why,
                        gated=noise_Y2 is not None or coherence is not None)

@@ -186,3 +186,50 @@ def test_noise_floor_ignores_a_dc_offset_in_the_response():
     low = [k for k, fc in enumerate(res.fc) if fc <= 1600 and bands[0.0][k] != 'noise']
     assert low and all(bands[0.1][k] != 'noise' for k in low)
     assert all(g == 'noise' for g, fc in zip(bands[0.1], res.fc) if fc > 3000)
+
+
+def _modal(fn, zn, an):
+    md = ds.ModalData()
+    for f_, z_, a_ in zip(fn, zn, an):
+        md.add_mode(np.array([f_, z_, a_, 0.0, 0.0, 0.0]))
+    return md
+
+def test_fitted_reference_counts_and_damping():
+    f, Y = ov.synthetic_frf(0.01, 0.002, (500, 8000), 0.2, spacing='even',
+                            rng=np.random.default_rng(11))
+    fn = np.arange(600, 7900, 100.0)                        # 0.01 /Hz
+    res = ov.estimate_overlap(_tf(f, Y), measurement_type='vel',
+                              modal_data=_modal(fn, np.full(fn.size, 0.001), np.ones(fn.size)))
+    line = res.lines[0]; k = int(np.argmin(np.abs(res.fc - 2500)))
+    assert line.n_fit[k] == pytest.approx(0.01, rel=0.3)
+    assert line.eta_fit[k] == pytest.approx(0.002)
+
+def test_alpha_diagnostic_is_reported_not_applied():
+    rng = np.random.default_rng(12); u = rng.standard_normal(400)
+    md = _modal(np.linspace(600, 7900, 400), np.full(400, 0.001), u**2)
+    f, Y = ov.synthetic_frf(0.1, 0.01, (500, 8000), 0.5, rng=np.random.default_rng(13))
+    res = ov.estimate_overlap(_tf(f, Y), measurement_type='vel', alpha=3.0, modal_data=md)
+    line = res.lines[0]
+    assert line.alpha_fit == pytest.approx(3.0, rel=0.35) and line.alpha_fit_modes == 400
+    assert line.alpha_fit_lo < line.alpha_fit < line.alpha_fit_hi
+    assert res.settings['alpha'] == 3.0
+
+def test_fitted_modes_keep_a_band_with_few_peaks_from_being_empty():     # R36
+    f, Y = ov.synthetic_frf(0.003, 0.0003, (500, 8000), 0.5, rng=np.random.default_rng(0))
+    kw = dict(measurement_type='vel', f_range=(1000, 7200))
+    bare = ov.estimate_overlap(_tf(f, Y), **kw).lines[0]
+    few = np.flatnonzero((bare.hw_bins < 3) & (bare.peak_count < 2))
+    assert few.size and all(bare.regime[i] == 'empty' for i in few)
+    fn = np.arange(900, 7400, 50.0)
+    line = ov.estimate_overlap(_tf(f, Y), modal_data=_modal(fn, np.full(fn.size, 0.001),
+                               np.ones(fn.size)), **kw).lines[0]
+    assert all(line.regime[i] == 'under-resolved' and line.fit_count[i] > 0 for i in few)
+
+def test_fit_outside_its_span_is_nan_and_alpha_needs_four_modes():
+    f, Y = ov.synthetic_frf(0.1, 0.01, (500, 8000), 0.5, rng=np.random.default_rng(13))
+    res = ov.estimate_overlap(_tf(f, Y), measurement_type='vel',
+                              modal_data=_modal([3000.0, 3100.0, 3200.0], [0.001] * 3, [1.0] * 3))
+    line = res.lines[0]
+    inside = (res.f_lo >= 3000) & (res.f_hi <= 3200)
+    assert np.isnan(line.n_fit[~inside]).all() and np.isnan(line.fit_count[~inside]).all()
+    assert np.isnan(line.alpha_fit) and line.alpha_fit_modes == 3
