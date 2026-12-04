@@ -141,13 +141,17 @@ def test_peaks_counted_at_low_overlap():
 
 
 def test_peaks_counted_at_low_overlap_with_a_noise_floor():
+    # A noise floor must not inflate the count; a weak mode near the noise
+    # level may be lost.
     f, Y = synthetic_frf(0.02, 0.002, (2000, 4500), 0.25, spacing='even',
                          rng=np.random.default_rng(9))
     i0, i1 = _rows(f, 2673, 3367)
+    clean = len(band_statistics(f, Y, i0, i1, 2**(1/3), 'point').peaks)
     noise_power = np.mean(np.abs(Y[i0:i1]) ** 2) * 10 ** (-40 / 10)   # 40 dB down
-    rng = np.random.default_rng(9)
-    Y = Y.copy()
-    Y[i0:i1] += np.sqrt(noise_power / 2) * (rng.standard_normal(i1 - i0)
-                                            + 1j * rng.standard_normal(i1 - i0))
-    b = band_statistics(f, Y, i0, i1, 2**(1/3), 'point')
-    assert len(b.peaks) == pytest.approx(0.02 * 694, abs=2)
+    for seed in range(5):
+        rng = np.random.default_rng(seed)
+        Yn = Y.copy()
+        Yn[i0:i1] += np.sqrt(noise_power / 2) * (rng.standard_normal(i1 - i0)
+                                                 + 1j * rng.standard_normal(i1 - i0))
+        noisy = len(band_statistics(f, Yn, i0, i1, 2**(1/3), 'point').peaks)
+        assert clean - 2 <= noisy <= clean + 1
