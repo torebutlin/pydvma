@@ -207,6 +207,12 @@ _RHO_HALF = 0.5          # rho level that defines the starting width w0
 _MIN_LAGS = 10           # fewest lags fitted
 _LAGS_PER_W0 = 10        # lags fitted per starting width, before the cap
 _MAX_LAG_FRACTION = 4    # at most n_bins // 4 lags
+# A fitted amplitude must exceed this many standard deviations of the
+# autocorrelation of white noise (1/sqrt(n_bins) at any lag) to count as a
+# correlation; a band of noise alone then gives no width.
+_RHO_AMP_SIGMAS = 3.0
+_MIN_FIT_AMP = 1e-6      # numerically zero amplitude, the floor in any case
+_MIN_W_LAGS = 0.5        # below half the first lag, a and w are not separable
 
 
 @dataclass
@@ -229,6 +235,7 @@ class BandStats:
         Y_dir: the band mean of the sliding direct field ``D``.
         y2_mean: the band mean of the sliding mean ``P`` of ``|Y|^2``.
         peaks: indices into the kept band rows of the counted maxima of ``|Y|``.
+        rho_amp: the fitted amplitude ``a``; NaN when the fit is rejected.
     """
     n_bins: int
     r: float
@@ -241,6 +248,7 @@ class BandStats:
     Y_dir: complex
     y2_mean: float
     peaks: np.ndarray = field(repr=False)
+    rho_amp: float = float('nan')
 
 
 def _autocorrelation(x):
@@ -259,15 +267,21 @@ def _lorentzian(lags, a, w):
     return a / (1.0 + (lags / w) ** 2)
 
 
-def _fit_width(lags_hz, rho, w0):
+def _fit_width(lags_hz, rho, w0, min_amp=_MIN_FIT_AMP):
     """Fit ``a / (1 + (lag/w)^2)`` to ``rho`` with a free amplitude.
 
-    Returns ``(w, a)``, NaN when there is nothing to fit.
+    Returns ``(w, a)``, or ``(nan, nan)`` when there is nothing to fit or the
+    fit is rejected: the solver fails, ``a <= min_amp`` (no correlation, or
+    an anti-correlation), ``w`` lies beyond the last fitted lag (the
+    correlation does not decay inside the lags), or ``w`` is below half the
+    first lag (``rho ~ a*w^2/lag^2`` there, so ``a`` and ``w`` are not
+    separable).
     """
-    good = np.isfinite(rho)
+    nan = float('nan')
+    good = np.isfinite(rho) & np.isfinite(lags_hz)
     lags_hz, rho = lags_hz[good], rho[good]
     if lags_hz.size < 2 or not (np.isfinite(w0) and w0 > 0):
-        return float('nan'), float('nan')
+        return nan, nan
     a0 = 1.0
 
     def res(p):
@@ -280,7 +294,11 @@ def _fit_width(lags_hz, rho, w0):
         return np.column_stack([q, 2.0 * p[0] * q * q * (lags_hz / w) ** 2])
 
     sol = least_squares(res, [a0, np.log(w0)], jac=jac, method='lm')
-    return float(np.exp(sol.x[1])), float(sol.x[0])
+    a, w = float(sol.x[0]), float(np.exp(sol.x[1]))
+    if (not sol.success or not (np.isfinite(a) and np.isfinite(w))
+            or a <= min_amp or w > lags_hz[-1] or w < _MIN_W_LAGS * lags_hz[0]):
+        return nan, nan
+    return w, a
 
 
 def band_statistics(f: np.ndarray, Y: np.ndarray, i0: int, i1: int, ratio: float,
@@ -304,6 +322,14 @@ def band_statistics(f: np.ndarray, Y: np.ndarray, i0: int, i1: int, ratio: float
     ``L = min(n_bins // 4, max(10, 10*w0/df))``. The raw ``w`` is biased
     low when the band holds few correlation widths; the calibration tables
     carry that bias.
+
+    ``w_hz`` (and ``hw_bins``, ``rho_amp``, ``rho_fit``) is NaN when the fit
+    is rejected: the solver fails; ``a`` is not above ``3/sqrt(n_bins)``,
+    three standard deviations of the autocorrelation of white noise, so a
+    band of noise without modes gives no width; ``w`` lies beyond the last
+    fitted lag (the correlation does not decay within the band); or ``w`` is
+    below half a bin, where ``a`` and ``w`` cannot be told apart. The peaks
+    then use the one-bin minimum width.
 
     Peaks are the maxima of ``|Y|`` (``scipy.signal.find_peaks``) whose
     prominence exceeds ``PEAK_PROMINENCE * sqrt(P)`` and whose width at half
@@ -340,7 +366,7 @@ def band_statistics(f: np.ndarray, Y: np.ndarray, i0: int, i1: int, ratio: float
     empty = np.zeros(0)
     if n == 0:
         return BandStats(0, nan, nan, nan, nan, empty, empty, empty,
-                         complex(nan, nan), nan, np.zeros(0, dtype=int))
+                         complex(nan, nan), nan, np.zeros(0, dtype=int), nan)
     y2 = Yb.real ** 2 + Yb.imag ** 2
     y2_mean = float(np.mean(P))
     Y_dir = complex(np.mean(D))
@@ -367,15 +393,16 @@ def band_statistics(f: np.ndarray, Y: np.ndarray, i0: int, i1: int, ratio: float
         k = np.arange(1, L + 1)
         lags_hz = k * df
         rho = rho_all[1:L + 1]
-        w_hz, a = _fit_width(lags_hz, rho, k0 * df)
+        min_amp = max(_MIN_FIT_AMP, _RHO_AMP_SIGMAS / np.sqrt(n))
+        w_hz, a = _fit_width(lags_hz, rho, k0 * df, min_amp)
         rho_fit = _lorentzian(lags_hz, a, w_hz) if np.isfinite(w_hz) else np.full(L, nan)
     else:
         lags_hz = rho = rho_fit = empty
-        w_hz = nan
+        w_hz = a = nan
     hw_bins = w_hz / df
 
     min_width = max(1.0, PEAK_MIN_WIDTH_FRACTION * hw_bins) if np.isfinite(hw_bins) else 1.0
     peaks, _ = find_peaks(np.abs(Yb), prominence=PEAK_PROMINENCE * np.sqrt(P),
                           width=min_width, rel_height=0.5)
     return BandStats(n, r, s, float(w_hz), float(hw_bins), lags_hz, rho, rho_fit,
-                     Y_dir, y2_mean, peaks)
+                     Y_dir, y2_mean, peaks, float(a))
