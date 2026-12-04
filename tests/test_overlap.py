@@ -260,3 +260,158 @@ def test_under_resolved_band_with_few_peaks_takes_n_from_the_fit():      # R38
         assert line.n_route[i] == 'fit' and line.n[i] == pytest.approx(line.n_fit[i])
         assert line.n_lo[i] < line.n[i] < line.n_hi[i]
         assert line.m[i] == pytest.approx(line.n[i] * line.eta[i] * res.fc[i])
+
+
+def _lines(n_lines, kind='transfer', seed=20):
+    out = []
+    for i in range(n_lines):
+        f, Y = ov.synthetic_frf(0.1, 0.01, (500, 8000), 0.5, kind=kind,
+                                rng=np.random.default_rng(seed + i))
+        out.append((_tf(f, Y), 0))
+    return out
+
+def test_pooled_interval_narrower_than_one_line():
+    res = ov.estimate_overlap(_lines(8), measurement_type='vel', pooled=True)
+    k = int(np.argmin(np.abs(res.fc - 2000)))
+    one = res.lines[0]; pool = res.pooled
+    assert pool.regime[k] == 'statistical'
+    assert (pool.m_hi[k] - pool.m_lo[k]) < (one.m_hi[k] - one.m_lo[k])
+
+def test_pooled_refuses_mixed_kinds_and_axes():                         # Review Focus 3
+    mixed = _lines(2) + _lines(1, kind='point', seed=40)
+    with pytest.raises(ValueError, match='one kind'):
+        ov.estimate_overlap(mixed, measurement_type='vel', pooled=True)
+    f, Y = ov.synthetic_frf(0.1, 0.01, (500, 8000), 0.25, kind='transfer',
+                            rng=np.random.default_rng(50))
+    with pytest.raises(ValueError, match='one frequency axis'):
+        ov.estimate_overlap(_lines(2) + [(_tf(f, Y), 0)], measurement_type='vel', pooled=True)
+    assert len(ov.estimate_overlap(_lines(2) + [(_tf(f, Y), 0)],
+                                   measurement_type='vel').lines) == 3
+
+def test_evidence_payload():
+    res = ov.estimate_overlap(_lines(1, kind='point'), measurement_type='vel')
+    k = res.lines[0].regime.index('statistical')
+    ev = ov.evidence(res, k)
+    assert ev['rho'].shape == ev['lags_hz'].shape == ev['rho_fit'].shape
+    assert set(ev['curve']['others']) == {'random', 'even'}
+    assert ev['m_lo'] <= ev['m'] <= ev['m_hi'] and ev['regime'] == 'statistical'
+
+def test_pooled_messages_name_the_lines():
+    mixed = _lines(2) + _lines(1, kind='point', seed=40)
+    with pytest.raises(ValueError) as err:
+        ov.estimate_overlap(mixed, measurement_type='vel', pooled=True)
+    assert str(err.value) == ("pooled needs lines of one kind: 'line 2' are point, "
+                              "'line 0', 'line 1' are transfer")
+    f, Y = ov.synthetic_frf(0.1, 0.01, (500, 8000), 0.25, rng=np.random.default_rng(50))
+    with pytest.raises(ValueError, match="one frequency axis: 'line 1' differs"):
+        ov.estimate_overlap(_lines(1) + [(_tf(f, Y), 0)], measurement_type='vel', pooled=True)
+
+def test_pooled_separate_band_counts_peaks_over_the_lines():           # R39
+    lines = []
+    for seed in (2, 3, 5):
+        f, Y = ov.synthetic_frf(0.01, 0.002, (500, 8000), 0.2, spacing='even',
+                                rng=np.random.default_rng(seed))
+        lines.append((_tf(f, Y), 0))
+    res = ov.estimate_overlap(lines, measurement_type='vel', pooled=True)
+    k = int(np.argmin(np.abs(res.fc - 2500)))
+    pool, B = res.pooled, res.f_hi[k] - res.f_lo[k]
+    assert [line.regime[k] for line in res.lines] == ['separate'] * 3
+    total = sum(line.peak_count[k] for line in res.lines)
+    assert pool.label == 'pooled' and pool.kind == 'point'
+    assert pool.regime[k] == 'separate' and pool.n_route[k] == 'peaks'
+    assert pool.n[k] == pytest.approx(total / (3 * B))
+    assert pool.n_lo[k] == pytest.approx((total - np.sqrt(total)) / (3 * B))
+    assert pool.n_hi[k] == pytest.approx((total + np.sqrt(total)) / (3 * B))
+    assert pool.m[k] == pytest.approx(pool.n[k] * pool.eta[k] * res.fc[k])
+    assert pool.n[k] == pytest.approx(0.01, rel=0.35)
+    assert pool.reason[k].startswith('3 of 3 lines are separate')
+
+def test_pooled_bootstrap_interval_holds_the_pooled_m():               # R39
+    res = ov.estimate_overlap(_lines(8), measurement_type='vel', pooled=True)
+    pool = res.pooled
+    ok = [i for i, g in enumerate(pool.regime) if g == 'statistical']
+    assert ok and all(pool.m_lo[i] <= pool.m[i] <= pool.m_hi[i] for i in ok)
+    # the bootstrap resamples lines: copies of one line have no spread between them,
+    # so from 3 lines on the interval closes on m; 2 lines keep the table's interval
+    f, Y = ov.synthetic_frf(0.1, 0.01, (500, 8000), 0.5, rng=np.random.default_rng(1))
+    one = ov.estimate_overlap(_tf(f, Y), measurement_type='vel').lines[0]
+    two = ov.estimate_overlap([(_tf(f, Y), 0)] * 2, measurement_type='vel', pooled=True).pooled
+    three = ov.estimate_overlap([(_tf(f, Y), 0)] * 3, measurement_type='vel', pooled=True).pooled
+    ok = [i for i, g in enumerate(one.regime) if g == 'statistical' and np.isfinite(one.m_hi[i])]
+    assert ok
+    for i in ok:
+        assert two.m[i] == pytest.approx(one.m[i]) and three.m[i] == pytest.approx(one.m[i])
+        assert two.m_lo[i] == pytest.approx(one.m_lo[i]) and two.m_hi[i] == pytest.approx(one.m_hi[i])
+        assert three.m_lo[i] == pytest.approx(three.m[i]) == pytest.approx(three.m_hi[i])
+
+def test_evidence_for_pooled():
+    fn = np.arange(600, 7900, 10.0)
+    md = _modal(fn, np.full(fn.size, 0.005), np.ones(fn.size))
+    lines = _lines(3, kind='point')
+    res = ov.estimate_overlap(lines, measurement_type='vel', pooled=True, modal_data=md)
+    k = res.pooled.regime.index('statistical')
+    ev = ov.evidence(res, k, 'pooled')
+    each = [ov.evidence(res, k, i) for i in range(3)]
+    L = min(e['rho'].size for e in each)
+    weights = [res.lines[i].n_bins[k] for i in range(3)]
+    assert np.allclose(ev['rho'], np.average([e['rho'][:L] for e in each], axis=0, weights=weights))
+    assert ev['lags_hz'].shape == ev['rho_fit'].shape == ev['rho'].shape
+    assert ev['w_hz'] == pytest.approx(res.pooled.hw_bins[k] * 0.5)
+    assert ev['peaks'].dtype.kind == 'i' and ev['peaks'].size == 0
+    i0, i1 = res._inputs['lines'][0]['rows'][k]
+    power = np.mean([np.abs(tf.tf_data[i0:i1, 0]) ** 2 for tf, _ in lines], axis=0)
+    assert np.allclose(ev['mag_db'], 10 * np.log10(power))
+    assert np.array_equal(ev['f'], lines[0][0].freq_axis[i0:i1])
+    assert np.array_equal(ev['fit_fn'], fn[(fn >= res.f_lo[k]) & (fn < res.f_hi[k])])
+    assert ev['stat'] == res.pooled.r[k] and ev['regime'] == 'statistical'
+    assert ev['m'] == res.pooled.m[k] and ev['m_lo'] <= ev['m'] <= ev['m_hi']
+
+def test_evidence_curve_and_peaks_match_the_band():
+    res = ov.estimate_overlap(_lines(1, kind='point'), measurement_type='vel')
+    line = res.lines[0]
+    for k in [i for i, g in enumerate(line.regime) if g == 'statistical']:
+        ev = ov.evidence(res, k)
+        curve, m = ev['curve'], ev['m']
+        assert ev['stat'] == line.r[k] and ev['m'] == line.m_var[k]
+        assert curve['med'].shape == curve['lo'].shape == curve['hi'].shape == curve['m_grid'].shape
+        assert np.all(curve['lo'] <= curve['med']) and np.all(curve['med'] <= curve['hi'])
+        if not ev['lower_bound']:
+            j = int(np.searchsorted(curve['m_grid'], m)) - 1       # the read-off lies on the median
+            assert curve['med'][j] >= ev['stat'] >= curve['med'][j + 1]
+        assert ev['peaks'].size == line.peak_count[k] and ev['f'].shape == ev['mag_db'].shape
+        assert np.all(ev['peaks'] < ev['f'].size)
+        assert res.f_lo[k] <= ev['f'][0] and ev['f'][-1] < res.f_hi[k]
+
+def test_evidence_of_a_band_without_an_inversion_has_every_key():
+    f, Y = ov.synthetic_frf(0.1, 0.01, (500, 12000), 0.5, rng=np.random.default_rng(10))
+    tf = _tf(f, Y); tf.tf_coherence = np.where(f[:, None] > 6000, 0.3, 0.99)
+    res = ov.estimate_overlap([(tf, 0)] * 2, measurement_type='vel', pooled=True)
+    k = res.lines[0].regime.index('noise')
+    full = ov.evidence(res, res.lines[0].regime.index('statistical'))
+    for ev in (ov.evidence(res, k), ov.evidence(res, k, 'pooled')):
+        assert set(ev) == set(full) and set(ev['curve']) == set(full['curve'])
+        assert np.isnan(ev['curve']['med']).all()
+        assert ev['curve']['med'].shape == ev['curve']['m_grid'].shape
+        assert ev['regime'] == 'noise' and 'coherence below 0.8' in ev['reason']
+    assert res.pooled.reason[k] == '2 of 2 lines are noise; coherence below 0.8'
+    assert ov.evidence(res, k, 'pooled')['lags_hz'].size == 0
+
+def test_evidence_refuses_an_unknown_band_or_line():
+    res = ov.estimate_overlap(_lines(2), measurement_type='vel')
+    with pytest.raises(IndexError, match='band_index'):
+        ov.evidence(res, res.fc.size)
+    with pytest.raises(IndexError, match='band_index'):
+        ov.evidence(res, -1)
+    with pytest.raises(ValueError, match="0 to 1, got 2"):
+        ov.evidence(res, 0, 2)
+    with pytest.raises(ValueError, match="pooled=True"):
+        ov.evidence(res, 0, 'pooled')
+
+def test_line_labels_name_the_test_and_the_column():
+    f, Y = ov.synthetic_frf(0.1, 0.01, (500, 8000), 0.5, rng=np.random.default_rng(1))
+    plate = ds.TfData(f, np.column_stack([Y, Y]), None, options.MySettings(fs=2 * f[-1], channels=3),
+                      test_name='plate')
+    res = ov.estimate_overlap([(plate, 0), (plate, 1), (_tf(f, Y), 0)], measurement_type='vel',
+                              pooled=True)
+    assert [line.label for line in res.lines] == ['plate ch0', 'plate ch1', 'line 2']
+    assert res.pooled.label == 'pooled'
