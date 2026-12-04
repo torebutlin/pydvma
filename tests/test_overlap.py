@@ -75,3 +75,10 @@ def test_separate_by_fallback_reports_n_as_a_lower_bound():
     assert line.regime[k] == 'separate' and line.m_lower_bound[k]
     assert np.isinf(line.n_hi[k]) and np.isinf(line.m_hi[k]) and line.n_lo[k] < line.n[k]
     assert 'peaks may merge: n is a lower bound' in line.reason[k]
+
+def test_default_range_holds_a_band_when_no_band_fits_above_the_resolution_limit():
+    f, Y = ov.synthetic_frf(0.05, 0.002, (1, 2000), 0.5, rng=np.random.default_rng(16))
+    line = ov.estimate_overlap(_tf(f, Y), measurement_type='vel').lines[0]    # fs = 3999 Hz
+    assert len(line.regime) > 0
+    assert all(g in ov.REGIMES for g in line.regime)
+    assert all(line.reason[i] for i, g in enumerate(line.regime) if g != 'statistical')

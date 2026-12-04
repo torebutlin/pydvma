@@ -354,16 +354,19 @@ def _axis_and_frf(tf, ch, label):
     return f, df, H
 
 
-def _default_range(f, df):
+def _default_range(f, df, bands):
     """Default ``(f_lo, f_hi)``: the first bin resolving ``_ETA0`` to 0.45*fs, fs = 2*f[-1].
 
-    When that first bin lies above 0.45*fs, the range starts at the first
-    positive bin instead, so the bands still exist and get regimes.
+    When no whole band of the ``bands`` ladder fits in that range (the first
+    bin lies above 0.45*fs, or too close below it), the range starts at the
+    first positive bin instead, so the bands still exist and get regimes.
     """
     top = _TOP_FRACTION * 2.0 * f[-1]
     low = UNDER_RESOLVED_BINS * df / _ETA0
     if low < top:
-        return float(f[min(int(np.searchsorted(f, low, side='left')), f.size - 1)]), top
+        low = float(f[min(int(np.searchsorted(f, low, side='left')), f.size - 1)])
+        if acoustics.band_table(bands, low, top)['centre']:
+            return low, top
     pos = f[f > 0]
     return (float(pos[0]) if pos.size else top), top
 
@@ -612,7 +615,7 @@ def estimate_overlap(tf_data, channel=0, *, measurement_type='acc', frf_kind='au
         measurement_type: what the FRF measures, 'acc', 'vel' or 'dsp'; 'auto' takes the type a point FRF suggests (``suggest_measurement_type``), else 'acc'.
         frf_kind: 'auto' to detect point or transfer, or 'point' or 'transfer' to force it.
         bands: 'octave' or 'third-octave'.
-        f_range: ``(f_lo, f_hi)`` in Hz, or None for the first bin with UNDER_RESOLVED_BINS bins per half-power width at eta = 0.001 (``3*df/0.001``) up to ``0.45*fs``, fs = 2*f[-1]; the first positive bin when that lies above 0.45*fs; with several lines, the span of their ranges.
+        f_range: ``(f_lo, f_hi)`` in Hz, or None for the first bin with UNDER_RESOLVED_BINS bins per half-power width at eta = 0.001 (``3*df/0.001``) up to ``0.45*fs``, fs = 2*f[-1]; from the first positive bin instead when that range holds no whole band; with several lines, the span of their ranges.
         spacing: natural-frequency spacing model of the tables, one of 'wl', 'random' or 'even'.
         alpha: kurtosis of the mode shapes; 3 for Gaussian shapes.
         band_decay: not implemented yet; must be False.
@@ -644,7 +647,7 @@ def estimate_overlap(tf_data, channel=0, *, measurement_type='acc', frf_kind='au
     specs = _line_specs(tf_data, channel)
     data = [(label, *_axis_and_frf(tf, ch, label)) for tf, ch, label in specs]
     if f_range is None:
-        ranges = [_default_range(f, df) for _, f, df, _ in data]
+        ranges = [_default_range(f, df, bands) for _, f, df, _ in data]
         f_range = (min(r[0] for r in ranges), max(r[1] for r in ranges))
     f_range = (float(f_range[0]), float(f_range[1]))
     tab = acoustics.band_table(bands, *f_range)
