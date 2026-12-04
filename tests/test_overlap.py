@@ -233,3 +233,14 @@ def test_fit_outside_its_span_is_nan_and_alpha_needs_four_modes():
     inside = (res.f_lo >= 3000) & (res.f_hi <= 3200)
     assert np.isnan(line.n_fit[~inside]).all() and np.isnan(line.fit_count[~inside]).all()
     assert np.isnan(line.alpha_fit) and line.alpha_fit_modes == 3
+
+def test_fitted_modes_keep_fallback_bands_from_being_empty():            # R37
+    f, Y = ov.synthetic_frf(0.003, 0.003, (500, 8000), 0.5, rng=np.random.default_rng(0))
+    fn = np.arange(900, 7400, 50.0)
+    md = _modal(fn, np.full(fn.size, 0.001), np.ones(fn.size))
+    kw = dict(measurement_type='vel', f_range=(1000, 7200))
+    line = ov.estimate_overlap(_tf(f, Y), modal_data=md, **kw).lines[0]
+    few = np.flatnonzero((line.peak_count < 2) & (line.hw_bins >= 3) & (line.fit_count > 0)
+                         & (line.regime != 'noise'))
+    assert few.size
+    assert all(line.regime[i] == 'separate' and np.isfinite(line.n[i]) for i in few)

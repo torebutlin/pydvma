@@ -739,7 +739,7 @@ def _estimate_line(line, f, Y, rows, fc, f_lo, f_hi, kind, spacing, bands, alpha
             line.m_route[k] = line.n_route[k] = 'variance'
             if kind == 'point':
                 _reim(line, k, st.s, fit, c, B, spacing, bands, alpha, tables)
-        elif count >= MIN_PEAKS:
+        elif count >= MIN_PEAKS or line.fit_count[k] > 0:
             line.regime[k] = 'separate'
             _from_peaks(line, k, c, count, B)
             notes.insert(0, why)
@@ -870,8 +870,8 @@ def estimate_overlap(tf_data, channel=0, *, measurement_type='acc', frf_kind='au
        'statistical' when the variance gives ``m``, ``R`` lies in the
        tables, ``m`` is not below them and ``m*R >= MIN_EXPECTED_MODES``;
        else 'separate' with the peak count as a lower bound (the peaks may
-       merge), or 'empty' with fewer than ``MIN_PEAKS`` peaks, with the
-       reason.
+       merge), or 'empty' with fewer than ``MIN_PEAKS`` peaks and no fitted
+       modes in the band, with the reason.
 
     Headline values: a 'statistical' band takes ``m`` from the variance
     route and ``n = m/(eta*f_c)``, with ``n_lo = m_lo/(eta_hi*f_c)`` and
