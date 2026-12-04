@@ -469,6 +469,8 @@
   <div class="ctx-name">
     <span class="cn-t">Nonlin</span>
     <span class="cn-s">BLA</span>
+    <span class="cn-beta" data-testid="bla-beta"
+      title="Beta: this stage works but is not yet fully tested. Check its results against a case you know before relying on them.">beta · not fully tested</span>
   </div>
   <div class="ctx-body">
     <!-- ---------------- design ---------------- -->

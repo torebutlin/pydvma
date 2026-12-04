@@ -11,6 +11,12 @@ for noise, for a poor reference and for nonlinearity alike, with no way to
 tell which. The Nonlin stage answers "is my structure behaving linearly at
 this excitation level, and if not, where?"
 
+!!! note "Beta"
+    Nonlin is marked **beta** in the app: it works, but it has not yet been
+    tested as widely as the other stages. Check its results against a case
+    you know, such as a structure you have measured with ordinary transfer
+    functions, before relying on them.
+
 ## What the method measures
 
 The excitation is a **multisine**: a periodic signal built from many

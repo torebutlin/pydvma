@@ -513,3 +513,24 @@ class TestSettingsToConfigJson:
         assert d['VmaxSC'] == 1.0
         assert d['input_gain_db'] is None
         assert d['input_pad'] is False
+
+
+class TestLaunchBeta:
+    '''`beta=True` opens and prints the app's address with ``?beta=1``.'''
+
+    def test_beta_opens_the_beta_address_and_keeps_url_plain(
+            self, tmp_path, monkeypatch, capsys):
+        import webbrowser
+        opened = []
+        monkeypatch.setattr(webbrowser, 'open', opened.append)
+        with _launch(tmp_path, open_browser=True, beta=True) as s:
+            assert opened == [s.url + '?beta=1']
+            assert '?' not in s.url
+        assert 'with beta stages: %s?beta=1' % s.url in capsys.readouterr().out
+
+    def test_without_beta_the_plain_address_opens(self, tmp_path, monkeypatch):
+        import webbrowser
+        opened = []
+        monkeypatch.setattr(webbrowser, 'open', opened.append)
+        with _launch(tmp_path, open_browser=True) as s:
+            assert opened == [s.url]

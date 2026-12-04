@@ -18,6 +18,9 @@
    * layout, so `?narrow=1` forces it deterministically for tests. In
    * narrow mode the labels stay as WORDS (never icon-only); only
    * "Frequency" abbreviates to "Freq".
+   *
+   * A stage with a `status` (see `StageDef`) carries a small "beta" mark
+   * after its label; `'hidden'` stages are listed only under `?beta=1`.
    */
   import type { ViewState } from '../lib/stores/viewstate';
   import { activeStage, enabledStages, type StageDef } from '../lib/stores/stages';
@@ -27,6 +30,10 @@
   /** Label to show, abbreviating only Frequency -> Freq in narrow mode. */
   const labelFor = (s: StageDef): string =>
     narrow && s.id === 'frequency' ? 'Freq' : s.label;
+
+  /** Hover text: the stage's name, with what its beta mark means. */
+  const enabledTitle = (s: StageDef): string =>
+    s.status ? `${s.label} (beta): works, but not yet fully tested` : s.label;
 
   /** Explain why a gated stage has no controls yet (design spec §2 tooltips). */
   const disabledTitle = (s: StageDef): string =>
@@ -50,9 +57,9 @@
       class="stage"
       class:active={$activeStage === s.id}
       class:gated={!s.enabled}
-      title={s.enabled ? s.label : disabledTitle(s)}
+      title={s.enabled ? enabledTitle(s) : disabledTitle(s)}
       onclick={() => select(s)}
-    >{labelFor(s)}</button>
+    >{labelFor(s)}{#if s.status}<span class="beta" data-testid="stage-beta-{s.id}">beta</span>{/if}</button>
   {/each}
 </nav>
 
@@ -101,6 +108,22 @@
   .stage.gated:not(.active):hover {
     color: var(--text);
     background: var(--hover-bg);
+  }
+  /* A stage that works but is not yet fully tested (StageDef.status): a
+     small raised word, quiet enough not to compete with the label. */
+  .beta {
+    margin-left: 3px;
+    align-self: flex-start;
+    margin-top: 4px;
+    font-size: 8.5px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--muted-2);
+  }
+  .stage.active .beta {
+    color: inherit;
+    opacity: 0.75;
   }
   .sep {
     color: var(--track);

@@ -734,7 +734,7 @@ class Session(object):
 
 def launch(settings=None, open_browser=True, port=0, ui_dir=None,
            session_dir=None, recover=True, *, window=_UNSET,
-           tf_averaging=_UNSET, save_dir=None):
+           tf_averaging=_UNSET, save_dir=None, beta=False):
     """Start a pydvma session and return its `Session` handle.
 
     Runs the same server as ``pydvma-serve`` — acquisition bridge,
@@ -787,6 +787,10 @@ def launch(settings=None, open_browser=True, port=0, ui_dir=None,
             current working directory, which in Jupyter is the notebook's
             own folder, so saved files sit beside the notebook. The app's
             folder pill changes it; read it back with `Session.save_dir`.
+        beta (bool): open the app with the stages that are not yet ready
+            for general use listed too (default False). It adds
+            ``?beta=1`` to the address opened and printed; `Session.url`
+            stays the plain address.
 
     Returns:
         session (Session): The handle for the running server. Its `url` is the
@@ -867,6 +871,8 @@ def launch(settings=None, open_browser=True, port=0, ui_dir=None,
     if resolved_ui_dir is None:
         print('  no built UI found; serving the bridge + a help page. '
               'Build webui/dist or pass ui_dir=...')
+    if beta:
+        print('  with beta stages: %s' % serve.app_url(url, True))
     if open_browser:
-        webbrowser.open(url)
+        webbrowser.open(serve.app_url(url, beta))
     return Session(server, thread, loop, url)

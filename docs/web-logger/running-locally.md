@@ -34,6 +34,7 @@ This starts the server and opens the app in your browser at
 | Option | Effect |
 | ------ | ------ |
 | `--open` | open the app in a browser tab on start |
+| `--beta` | also list the stages that are not yet ready for general use; it adds `?beta=1` to the app's address, which works on the online app too |
 | `--list-devices` | print what is plugged in, grouped by physical device, with the recommended backend and calibration status, then exit (`--list-kind output` or `all` for outputs) |
 | `--driver {auto,soundcard,nidaq,mock}` | the device the app's **Default** entry records from. `auto` (the default) uses your computer's default input, or a built-in test signal if there is none; `mock` always uses the test signal |
 | `--settings FILE` | pre-fill Setup from a JSON file ([below](#pre-filling-setup)) |
@@ -67,7 +68,9 @@ folder, and `launch(save_dir=...)` starts somewhere else.
 
 `launch` takes a few optional arguments: `open_browser=False` starts
 without opening a tab, and `port=8760` uses a fixed port (for a
-bookmark) instead of a free one chosen for you. Called with no settings,
+bookmark) instead of a free one chosen for you, and `beta=True` also
+lists the stages not yet ready for general use, like `--beta` above.
+Called with no settings,
 `dvma.launch()` opens with the app's defaults. `window=` and
 `tf_averaging=` set the analysis defaults for captures, as described
 under [changing settings](#changing-settings-from-the-notebook) below.

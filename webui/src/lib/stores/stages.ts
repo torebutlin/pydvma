@@ -15,6 +15,14 @@ export interface StageDef {
   label: string;
   view: ViewId | null;               // null = keeps current view (export) or own render (live)
   needs: 'none' | 'liveSource' | 'fitEngine';
+  /**
+   * How finished the stage is. Absent: finished. `'beta'`: listed for
+   * everyone with a "beta" mark, because it works but is not yet fully
+   * tested. `'hidden'`: not ready for general use, so listed only when the
+   * page was opened with `?beta=1` (`pydvma-serve --beta`,
+   * `dvma.launch(beta=True)`), and then marked beta too.
+   */
+  status?: 'beta' | 'hidden';
 }
 // The ribbon's order is the order of a measurement (Tore, 2026-11-09):
 // configure, watch the signal, record, then the analysis views in the
@@ -32,9 +40,27 @@ export const STAGES: StageDef[] = [
   // Schoukens BLA ("Nonlin"): a measurement stage — it DRIVES the output and
   // captures, so it gates on a live source exactly like Acquire, and it lands
   // TF sets, so its view is 'tf'.
-  { id: 'bla', label: 'Nonlin', view: 'tf', needs: 'liveSource' },
+  { id: 'bla', label: 'Nonlin', view: 'tf', needs: 'liveSource', status: 'beta' },
   { id: 'export', label: 'Export', view: null, needs: 'none' },
 ];
+
+/**
+ * True when a page's query string asks for hidden stages: `?beta=1`.
+ * The same switch serves the Pages app and the installed one, whose
+ * launchers add it with `--beta` / `beta=True`.
+ */
+export function betaRequested(search: string): boolean {
+  return new URLSearchParams(search).get('beta') === '1';
+}
+
+/** The stages the ribbon lists: `'hidden'` ones only when `showHidden`. */
+export function visibleStages(stages: StageDef[], showHidden: boolean): StageDef[] {
+  return stages.filter(s => s.status !== 'hidden' || showHidden);
+}
+
+/** Whether this page shows hidden stages, read once from its URL. */
+export const showHiddenStages =
+  typeof window !== 'undefined' && betaRequested(window.location.search);
 
 /**
  * Capability gates for the stage ribbon. In Plan 1 both are OFF: there
@@ -52,10 +78,11 @@ export const capabilities = writable({ liveSource: false, fitEngine: false }); /
  */
 export const activeStage = writable<StageDef['id']>('setup');
 /**
- * Stages annotated with their current `enabled` flag: `none`-gated
- * stages are always enabled; the rest follow their capability gate.
+ * The listed stages (see `visibleStages`) annotated with their current
+ * `enabled` flag: `none`-gated stages are always enabled; the rest follow
+ * their capability gate.
  */
 export const enabledStages = derived(capabilities, $c =>
-  STAGES.map(s => ({ ...s, enabled: s.needs === 'none'
+  visibleStages(STAGES, showHiddenStages).map(s => ({ ...s, enabled: s.needs === 'none'
     || (s.needs === 'liveSource' && $c.liveSource)
     || (s.needs === 'fitEngine' && $c.fitEngine) })));

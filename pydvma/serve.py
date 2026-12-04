@@ -2873,6 +2873,21 @@ def _load_settings_file(path: str) -> dict:
     return data
 
 
+def app_url(url, beta=False):
+    """The address that opens the app, with or without its hidden stages.
+
+    Returns ``url`` unchanged, or with ``?beta=1`` appended when ``beta``
+    is true. That query lists the app's stages that are not yet ready for
+    general use (marked beta once shown); finished and beta stages are
+    listed either way.
+
+    Args:
+        url (str): Where the app is served, with a trailing slash.
+        beta (bool): Whether to add the ``?beta=1`` switch.
+    """
+    return url + '?beta=1' if beta else url
+
+
 def build_arg_parser() -> argparse.ArgumentParser:
     """Construct the ``pydvma-serve`` argument parser."""
     parser = argparse.ArgumentParser(
@@ -2908,6 +2923,10 @@ def build_arg_parser() -> argparse.ArgumentParser:
                              "other values force that backend's default.")
     parser.add_argument('--open', action='store_true',
                         help='open the served UI in a web browser on start')
+    parser.add_argument('--beta', action='store_true',
+                        help='open the app with the stages that are not yet '
+                             'ready for general use listed too (adds '
+                             '?beta=1 to its address)')
     parser.add_argument('--list-devices', action='store_true',
                         help='print what is plugged in — grouped by physical '
                              'device, with the recommended backend marked and '
@@ -2965,8 +2984,10 @@ def main(argv=None) -> int:
         print('  a session from a previous pydvma-serve run is available '
               '(%s) — the app will offer to recover it'
               % server.recovered_session_path, file=sys.stderr)
+    if args.beta:
+        print('  with beta stages: %s' % app_url(url, True), file=sys.stderr)
     if args.open:
-        webbrowser.open(url)
+        webbrowser.open(app_url(url, args.beta))
 
     try:
         asyncio.run(server.run())

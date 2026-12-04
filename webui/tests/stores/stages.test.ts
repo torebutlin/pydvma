@@ -1,10 +1,12 @@
 /**
  * Tests for the stages store — verifies the stage list, capability
- * gates, and the Live tab's position in the ribbon.
+ * gates, the Live tab's position in the ribbon, and the beta marks.
  */
 import { get } from 'svelte/store';
 import { expect, test, beforeEach } from 'vitest';
-import { STAGES, activeStage, capabilities, enabledStages } from '../../src/lib/stores/stages';
+import {
+  STAGES, activeStage, betaRequested, capabilities, enabledStages, visibleStages, type StageDef,
+} from '../../src/lib/stores/stages';
 
 beforeEach(() => {
   capabilities.set({ liveSource: false, fitEngine: false });
@@ -64,4 +66,28 @@ test('Nonlin follows the liveSource capability gate', () => {
   expect(get(enabledStages).find((s) => s.id === 'bla')!.enabled).toBe(false);
   capabilities.set({ liveSource: true, fitEngine: false });
   expect(get(enabledStages).find((s) => s.id === 'bla')!.enabled).toBe(true);
+});
+
+test('Nonlin is marked beta and every listed stage is either finished or beta', () => {
+  expect(STAGES.find((s) => s.id === 'bla')!.status).toBe('beta');
+  // No stage is hidden today, so a normal page lists all ten.
+  expect(get(enabledStages).map((s) => s.id)).toEqual(STAGES.map((s) => s.id));
+});
+
+test('?beta=1, and only that, asks for hidden stages', () => {
+  expect(betaRequested('?beta=1')).toBe(true);
+  expect(betaRequested('?narrow=1&beta=1')).toBe(true);
+  expect(betaRequested('')).toBe(false);
+  expect(betaRequested('?beta=0')).toBe(false);
+  expect(betaRequested('?beta')).toBe(false);
+});
+
+test('hidden stages are listed only when asked for; beta ones always', () => {
+  const stages: StageDef[] = [
+    { id: 'time', label: 'Time', view: 'time', needs: 'none' },
+    { id: 'bla', label: 'Nonlin', view: 'tf', needs: 'liveSource', status: 'beta' },
+    { id: 'sono', label: 'Draft', view: 'sono', needs: 'none', status: 'hidden' },
+  ];
+  expect(visibleStages(stages, false).map((s) => s.label)).toEqual(['Time', 'Nonlin']);
+  expect(visibleStages(stages, true).map((s) => s.label)).toEqual(['Time', 'Nonlin', 'Draft']);
 });

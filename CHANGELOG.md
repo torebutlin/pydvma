@@ -5,6 +5,15 @@ follows [semantic versioning](https://semver.org/).
 
 ## Unreleased
 
+### Added
+
+- **Beta stages are marked.** A stage that works but is not yet fully
+  tested carries a small **beta** mark in the stage strip and a "not fully
+  tested" line on its card; **Nonlin** is the first. A stage not yet ready
+  for general use stays out of the strip unless the app is opened with
+  `?beta=1` in its address, which `pydvma-serve --beta` and
+  `dvma.launch(beta=True)` add for you.
+
 ## 2.10.0 — 2026-11-30
 
 A round of lab feedback on the web app and the damping fits. Plots now

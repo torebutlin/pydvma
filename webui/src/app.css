@@ -402,6 +402,14 @@ body {
   text-transform: uppercase;
   letter-spacing: 0.06em;
 }
+/* Under a beta stage's name (StageDef.status): says the stage is not yet
+   fully tested, with the advice in its title. */
+.ctx-card .cn-beta {
+  font-size: 9.5px;
+  line-height: 1.25;
+  color: var(--muted);
+  font-style: italic;
+}
 .ctx-card .ctx-body {
   order: 2;                 /* Title → action button → settings (design polish) */
   flex: 1;

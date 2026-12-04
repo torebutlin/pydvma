@@ -2810,3 +2810,18 @@ def test_websockets_are_served_without_permessage_deflate():
         finally:
             await _stop_server(task)
     run_async(scenario)
+
+
+# ---------------------------------------------------------------------------
+# The beta switch: --beta opens the app with its hidden stages listed.
+# ---------------------------------------------------------------------------
+
+def test_app_url_adds_the_beta_switch_only_when_asked():
+    assert serve_mod.app_url('http://127.0.0.1:8765/') == 'http://127.0.0.1:8765/'
+    assert (serve_mod.app_url('http://127.0.0.1:8765/', beta=True)
+            == 'http://127.0.0.1:8765/?beta=1')
+
+
+def test_beta_flag_is_off_unless_given():
+    assert serve_mod.build_arg_parser().parse_args([]).beta is False
+    assert serve_mod.build_arg_parser().parse_args(['--beta']).beta is True
