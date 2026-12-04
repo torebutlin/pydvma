@@ -77,17 +77,41 @@ def _rows(f, lo, hi):
     return int(np.searchsorted(f, lo)), int(np.searchsorted(f, hi))
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "raw correlation width is biased low at these band widths (seed 7: "
-    "0.60 and 0.36 of eta*f; medians over seeds 0-19: 0.65 and 0.36); "
-    "the calibration table's eta-bias corrects it"))
-def test_correlation_width_isolated_and_overlapping():
+def test_fit_width_recovers_analytic_lorentzian():
+    w, df, n_bins = 12.0, 0.5, 1388                   # a third octave at 3 kHz
+    rho_all = 1.0 / (1.0 + (np.arange(n_bins) * df / w) ** 2)
+    k0 = int(np.flatnonzero(rho_all[1:] < 0.5)[0]) + 1
+    L = min(n_bins // 4, max(10, 10 * k0))            # as band_statistics chooses
+    lags = np.arange(1, L + 1) * df
+    w_fit, a_fit = st._fit_width(lags, rho_all[1:L + 1], k0 * df)
+    assert w_fit == pytest.approx(w, rel=0.02)
+    assert a_fit == pytest.approx(1.0, rel=0.02)
+
+
+# The raw correlation width is biased low when a band holds few correlation
+# widths (the sliding <|Y|^2> detrends it, and a dominant peak can be cut by
+# a band edge). The calibration table's eta-bias correction (Tasks 4-5)
+# removes this bias; the corrected eta is tested in the estimator's tests.
+def test_correlation_width_is_biased_low_but_bounded():
     for n, eta in [(0.02, 0.004), (0.25, 0.02)]:     # m = n·η·f ≈ 0.24 and 15 at 3 kHz
         f, Y = synthetic_frf(n, eta, (2000, 4500), 0.5, rng=np.random.default_rng(7))
         i0, i1 = _rows(f, 2673, 3367)                 # third octave at 3 kHz
         b = band_statistics(f, Y, i0, i1, 2**(1/3), 'point')
-        assert b.w_hz == pytest.approx(eta * 3000, rel=0.25)
         assert b.hw_bins == pytest.approx(b.w_hz / 0.5)
+        assert 0.2 < b.w_hz / (eta * 3000) < 1.15
+
+
+def test_correlation_width_bias_shrinks_with_band_resolution():
+    med = []
+    for n, eta in [(2.5, 0.002), (0.25, 0.02)]:      # m ≈ 15; R = 694/(η·3000) ≈ 116 and 12
+        ratios = []
+        for seed in range(6):
+            f, Y = synthetic_frf(n, eta, (2350, 3800), 0.5, rng=np.random.default_rng(seed))
+            i0, i1 = _rows(f, 2673, 3367)
+            b = band_statistics(f, Y, i0, i1, 2**(1/3), 'point')
+            ratios.append(b.w_hz / (eta * 3000))
+        med.append(np.median(ratios))
+    assert med[0] >= med[1] + 0.2                     # measured 0.70 against 0.39
 
 
 def test_point_variance_follows_wl_at_moderate_overlap():
@@ -112,5 +136,18 @@ def test_peaks_counted_at_low_overlap():
     f, Y = synthetic_frf(0.02, 0.002, (2000, 4500), 0.25, spacing='even',
                          rng=np.random.default_rng(9))
     i0, i1 = _rows(f, 2673, 3367)
+    b = band_statistics(f, Y, i0, i1, 2**(1/3), 'point')
+    assert len(b.peaks) == pytest.approx(0.02 * 694, abs=2)
+
+
+def test_peaks_counted_at_low_overlap_with_a_noise_floor():
+    f, Y = synthetic_frf(0.02, 0.002, (2000, 4500), 0.25, spacing='even',
+                         rng=np.random.default_rng(9))
+    i0, i1 = _rows(f, 2673, 3367)
+    noise_power = np.mean(np.abs(Y[i0:i1]) ** 2) * 10 ** (-40 / 10)   # 40 dB down
+    rng = np.random.default_rng(9)
+    Y = Y.copy()
+    Y[i0:i1] += np.sqrt(noise_power / 2) * (rng.standard_normal(i1 - i0)
+                                            + 1j * rng.standard_normal(i1 - i0))
     b = band_statistics(f, Y, i0, i1, 2**(1/3), 'point')
     assert len(b.peaks) == pytest.approx(0.02 * 694, abs=2)

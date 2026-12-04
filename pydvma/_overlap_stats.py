@@ -191,10 +191,18 @@ ensemble sit far below the local rms. In noise-free synthetic FRFs at
 m = 0.12, 7.5 % of all maxima have a prominence under 0.03, 5.6 % under
 0.02 and 10.6 % under 0.05; lowering the threshold towards zero finds at
 most about one more peak per band. The cost of a low threshold is noise:
-maxima of a white noise floor in the troughs pass it. At m = 0.12 the count
-stays clean only when the band's mean ``|Y|^2`` is 45-50 dB above the noise
-floor; at 40 dB it is still about 2.5 times too high.
+on its own it passes the maxima of a white noise floor in the troughs (at
+m = 0.12, a floor 40 dB below the band's mean ``|Y|^2`` gives about 2.5
+times too many peaks). ``PEAK_MIN_WIDTH_FRACTION`` drops those narrow
+maxima, which keeps the count near its noise-free value down to 30 dB; a
+weak mode whose prominence is near the noise level can then be lost.
 """
+# Minimum width of a counted peak at half its prominence, as a fraction of
+# the measured correlation width in bins (hw_bins). An isolated |Y| peak is
+# about sqrt(3)*w wide at half prominence, so half the measured w keeps every
+# real peak (the measured w is itself biased low) and drops the 1-2-bin
+# maxima of a noise floor. One bin when hw_bins is not finite.
+PEAK_MIN_WIDTH_FRACTION = 0.5
 _RHO_HALF = 0.5          # rho level that defines the starting width w0
 _MIN_LAGS = 10           # fewest lags fitted
 _LAGS_PER_W0 = 10        # lags fitted per starting width, before the cap
@@ -298,7 +306,9 @@ def band_statistics(f: np.ndarray, Y: np.ndarray, i0: int, i1: int, ratio: float
     carry that bias.
 
     Peaks are the maxima of ``|Y|`` (``scipy.signal.find_peaks``) whose
-    prominence exceeds ``PEAK_PROMINENCE * sqrt(P)``.
+    prominence exceeds ``PEAK_PROMINENCE * sqrt(P)`` and whose width at half
+    prominence is at least ``max(1, PEAK_MIN_WIDTH_FRACTION * hw_bins)``
+    bins (1 bin when ``hw_bins`` is not finite).
 
     Returns a ``BandStats``.
 
@@ -364,6 +374,8 @@ def band_statistics(f: np.ndarray, Y: np.ndarray, i0: int, i1: int, ratio: float
         w_hz = nan
     hw_bins = w_hz / df
 
-    peaks, _ = find_peaks(np.abs(Yb), prominence=PEAK_PROMINENCE * np.sqrt(P))
+    min_width = max(1.0, PEAK_MIN_WIDTH_FRACTION * hw_bins) if np.isfinite(hw_bins) else 1.0
+    peaks, _ = find_peaks(np.abs(Yb), prominence=PEAK_PROMINENCE * np.sqrt(P),
+                          width=min_width, rel_height=0.5)
     return BandStats(n, r, s, float(w_hz), float(hw_bins), lags_hz, rho, rho_fit,
                      Y_dir, y2_mean, peaks)
