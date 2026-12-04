@@ -243,4 +243,20 @@ def test_fitted_modes_keep_fallback_bands_from_being_empty():            # R37
     few = np.flatnonzero((line.peak_count < 2) & (line.hw_bins >= 3) & (line.fit_count > 0)
                          & (line.regime != 'noise'))
     assert few.size
-    assert all(line.regime[i] == 'separate' and np.isfinite(line.n[i]) for i in few)
+    assert all(line.regime[i] == 'separate' and line.n_route[i] == 'fit'
+               and line.n[i] == pytest.approx(line.n_fit[i])
+               and line.n_lo[i] < line.n[i] < line.n_hi[i] for i in few)
+
+def test_under_resolved_band_with_few_peaks_takes_n_from_the_fit():      # R38
+    f, Y = ov.synthetic_frf(0.003, 0.0003, (500, 8000), 0.5, rng=np.random.default_rng(0))
+    fn = np.arange(900, 7400, 50.0)
+    md = _modal(fn, np.full(fn.size, 0.001), np.ones(fn.size))
+    res = ov.estimate_overlap(_tf(f, Y), measurement_type='vel', f_range=(1000, 7200),
+                              modal_data=md)
+    line = res.lines[0]
+    few = np.flatnonzero((np.array(line.regime) == 'under-resolved') & (line.peak_count < 2))
+    assert few.size
+    for i in few:
+        assert line.n_route[i] == 'fit' and line.n[i] == pytest.approx(line.n_fit[i])
+        assert line.n_lo[i] < line.n[i] < line.n_hi[i]
+        assert line.m[i] == pytest.approx(line.n[i] * line.eta[i] * res.fc[i])

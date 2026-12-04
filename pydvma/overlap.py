@@ -31,10 +31,12 @@ headline values come from:
 - ``'statistical'``: enough modes overlap for the variance route; ``m`` from
   route 2 and ``n = m/(eta*f)``.
 - ``'separate'``: the peaks are separate, or too few modes are expected for
-  the variance route; ``n`` from the peak count and ``m = n*eta*f``.
+  the variance route; ``n`` from the peak count (from the fitted count when
+  there are fewer than ``MIN_PEAKS`` peaks and fitted modes) and
+  ``m = n*eta*f``.
 - ``'under-resolved'``: the correlation half-width is under
   ``UNDER_RESOLVED_BINS`` bins; ``eta`` is uncorrected and ``n`` comes from
-  the peak count.
+  the peak count (or the fitted count, as for 'separate').
 - ``'empty'``: too few bins, no measurable correlation width, or too few
   peaks; no headline values.
 - ``'noise'``: the band is at the noise floor; no headline values.
@@ -175,7 +177,7 @@ class LineResult:
         m_lo: lower end of the overlap's interval.
         m_hi: upper end of the overlap's interval; inf when ``m`` is a lower bound.
         m_lower_bound: True where ``m`` is a lower bound.
-        m_route: route of the headline overlap, 'variance' or 'peaks' ('' when none).
+        m_route: route of the headline overlap, 'variance', 'peaks' or 'fit' ('' when none).
         m_var: overlap from the fluctuation variance (route 2).
         m_var_lo: lower end of ``m_var``'s interval.
         m_var_hi: upper end of ``m_var``'s interval.
@@ -185,7 +187,7 @@ class LineResult:
         n: headline modal density in modes per Hz.
         n_lo: lower end of the density's interval.
         n_hi: upper end of the density's interval.
-        n_route: route of the headline density, 'variance' or 'peaks' ('' when none).
+        n_route: route of the headline density, 'variance', 'peaks' or 'fit' ('' when none).
         n_var: density from the variance route, ``m_var/(eta*f_c)``.
         n_reim: density from the Re+Im route, ``m_reim/(eta*f_c)``.
         n_peaks: density from the peak count, ``peak_count/(f_hi - f_lo)``.
@@ -484,13 +486,20 @@ def _fit_band(st, fc, B, count, kind, spacing, bands, alpha, tables):
 
 
 def _from_peaks(line, k, fc, count, B):
-    """Headline n from the peak count, ``count/B`` with ``count -/+ sqrt(count)``, and m from n."""
+    """Headline n from the peak count, ``count/B`` with ``count -/+ sqrt(count)``, and m from n.
+
+    With fewer than ``MIN_PEAKS`` peaks and fitted modes in the band, the
+    fitted count stands in for the peak count and the route is 'fit'.
+    """
+    route = 'peaks'
+    if count < MIN_PEAKS and line.fit_count[k] > 0:
+        count, route = int(line.fit_count[k]), 'fit'
     root = math.sqrt(count)
     line.n[k], line.n_lo[k], line.n_hi[k] = count / B, max(count - root, 0.0) / B, (count + root) / B
     line.m[k] = line.n[k] * line.eta[k] * fc
     line.m_lo[k] = line.n_lo[k] * line.eta_lo[k] * fc
     line.m_hi[k] = line.n_hi[k] * line.eta_hi[k] * fc
-    line.n_route[k] = line.m_route[k] = 'peaks'
+    line.n_route[k] = line.m_route[k] = route
 
 
 def _reim(line, k, s, fit, fc, B, spacing, bands, alpha, tables):
@@ -853,7 +862,7 @@ def estimate_overlap(tf_data, channel=0, *, measurement_type='acc', frf_kind='au
        (fitted modes let the band go on to the next steps);
     5. correlation half-width under ``UNDER_RESOLVED_BINS`` bins:
        'under-resolved' (``eta = w/f_c``, uncorrected and with no interval;
-       ``n`` from the peak count). Without a time record or a usable
+       ``n`` from the peak count, or from the fitted count with fewer than ``MIN_PEAKS`` peaks). Without a time record or a usable
        coherence the reason says the band may be noise instead;
     6. otherwise ``eta`` is corrected for the width's bias: it is the root
        of ``eta = w/(f_c*q50(m(R), R))`` with ``R = B/(eta*f_c)`` (B the
@@ -877,7 +886,7 @@ def estimate_overlap(tf_data, channel=0, *, measurement_type='acc', frf_kind='au
     route and ``n = m/(eta*f_c)``, with ``n_lo = m_lo/(eta_hi*f_c)`` and
     ``n_hi = m_hi/(eta_lo*f_c)``; a lower-bound ``m`` sets ``m_lower_bound``
     and makes ``n_hi`` inf. A 'separate' or 'under-resolved' band takes
-    ``n = count/B`` from the peak count, with the interval
+    ``n = count/B`` from the peak count (the fitted count, route 'fit', when there are fewer than ``MIN_PEAKS`` peaks and fitted modes in the band), with the interval
     ``count -/+ sqrt(count)``, and ``m = n*eta*f_c``, whose interval
     multiplies the ends of the intervals of ``n`` and ``eta``; when it is
     a lower bound, ``n_hi`` and ``m_hi`` are inf and ``m_lower_bound`` is
