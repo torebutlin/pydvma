@@ -721,9 +721,8 @@ def test_reversed_point_frf_is_flipped_and_json_clean():
     - the regime list;
     - the references (Woodhouse & Langley 2012; Schroeder 1962;
       Schroeder & Kuttruff 1962; Lyon 1969; Langley & Brown 2004).
-  - Check the citation details against the PDF in
-    `data/lab data/Jim Woodhouse/Admittance_Langley.pdf` before writing
-    them.
+  - Check the citation details against a local copy of the paper
+    (Woodhouse & Langley 2012) before writing them.
   - A non-uniform axis is one where `np.ptp(np.diff(f)) > 1e-6·Δf`.
 
 - [ ] **Step 4: Run `python -m pytest tests/test_overlap.py -q`.** Expected: 6 passed.

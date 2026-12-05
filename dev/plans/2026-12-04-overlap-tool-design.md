@@ -607,13 +607,13 @@ committed):
   - pin: mixed. The `*_variation` sets are a real perturbed ensemble, and
     H22 is a point mobility.
   - Bands above about 2 kHz should come out as noise.
-- **Instrument admittances and the ruler** in `data/lab data/Jim
-  Woodhouse/`:
+- **Instrument admittances and the ruler** in the instrument-admittance
+  folder under the untracked `data/lab data/`:
   - calibrated point admittances (velocity, Re > 0 at 1.00); the ruler's
     column 9 is a point FRF;
   - m(f), spacing and mass should land within a factor of 2 of the trends
-    in Woodhouse & Langley (2012). The PDF is in that folder. Factor 2 is
-    the paper's own stated agreement.
+    in Woodhouse & Langley (2012), from a local copy of the paper. Factor
+    2 is the paper's own stated agreement.
 - Every noise band in these files is flagged, not reported.
 
 **App:**
