@@ -469,3 +469,33 @@ def test_band_decay_pooled_is_median_of_trusted_members():
     np.testing.assert_array_equal(res.pooled.eta_decay_trusted, one.eta_decay_trusted)
     np.testing.assert_allclose(res.pooled.eta_decay[one.eta_decay_trusted],
                                one.eta_decay[one.eta_decay_trusted])
+
+
+def _band_3150(m, R, bins_per_width, seed):
+    """A point FRF around the 3150 Hz third-octave band with overlap m, R half-power
+    widths per band and the given bins per half-power width, read as velocity."""
+    f_lo, f_hi = 2818.382931264454, 3548.1338923357544
+    eta = (f_hi - f_lo) / (R * 3150)
+    df = eta * 3150 / bins_per_width
+    f_range = (0.8 * f_lo, 1.2 * f_hi)
+    f, Y = ov.synthetic_frf(m / (eta * 3150), eta, f_range, df, rng=np.random.default_rng(seed))
+    res = ov.estimate_overlap(_tf(f, Y), measurement_type='vel', frf_kind='point', f_range=f_range)
+    return res, eta, df
+
+def test_resolution_gate_judges_the_corrected_width():                  # R45
+    # R = 10 at 6 bins per half-power width: the finite band biases the raw width
+    # low (w_est/w_true ~ 0.35), so it reads ~2 bins, but the band is resolved
+    regimes, raw = [], []
+    for seed in range(10):
+        res, eta, df = _band_3150(10, 10, 6, seed)
+        regimes.append(res.lines[0].regime[0])
+        raw.append(res.lines[0].hw_bins[0])
+    assert np.median(raw) < ov.UNDER_RESOLVED_BINS                    # the raw width alone would gate
+    assert 'under-resolved' not in regimes
+
+def test_band_at_one_and_a_half_bins_per_width_is_under_resolved():     # R45
+    res, eta, df = _band_3150(10, 100, 1.5, 1)
+    line = res.lines[0]
+    assert line.regime[0] == 'under-resolved'
+    assert line.eta[0] == pytest.approx(line.hw_bins[0] * df / res.fc[0])   # raw w/f_c
+    assert np.isnan(line.eta_lo[0]) and np.isnan(line.eta_hi[0])
