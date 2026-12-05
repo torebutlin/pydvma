@@ -271,10 +271,18 @@ def test_r10_at_six_bins_per_width_is_under_resolved():
 @pytest.mark.parametrize('case', WRONG, ids=[c.id for c in WRONG])
 def test_wrong_spacing_model_bias_is_printed(case):
     """Random spacing read as 'wl': the median m bias is printed for the
-    validation report (run with -s), never asserted."""
+    validation report (run with -s), never asserted (an expected bias, not a
+    failure). Both reads, as 'wl' and as the matching 'random', must still be
+    'statistical' in at least MIN_STATISTICAL seeds, each with a finite m."""
     wrong, right = _run(case), _run(case._replace(read=None))
     print(f'[{case.id}] wrong-model bias: median m/m_true {_median(wrong.m_ratio):.3f} read '
           f'as {case.read} ({wrong.m_ratio.size} statistical seeds), '
           f'{_median(right.m_ratio):.3f} read as {case.spacing} ({right.m_ratio.size}); '
           f'median eta/eta_true {_median(wrong.eta_ratio[np.isfinite(wrong.eta_ratio)]):.3f} '
           f'as {case.read}')
+    for read, s in ((case.read, wrong), (case.spacing, right)):
+        n = int(s.statistical.sum())
+        assert n >= MIN_STATISTICAL, f"read as {read}: 'statistical' in {n}/{S} seeds: {s.regimes}"
+        assert np.isfinite(s.m_ratio).all(), (f'read as {read}: m not finite in '
+                                              f'{int((~np.isfinite(s.m_ratio)).sum())}/{n} '
+                                              f"'statistical' seeds")
