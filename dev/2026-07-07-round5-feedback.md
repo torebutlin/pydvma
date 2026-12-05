@@ -6,7 +6,7 @@ session (DO NOT commit — teaching/research data; build synthetic
 fixtures instead):
 
 - `~/Library/CloudStorage/OneDrive-UniversityofCambridge/Work Teaching - onedrive/4C6/LAB RESULTS/grid_data.npy`
-- `~/Library/CloudStorage/OneDrive-UniversityofCambridge/Shared - current/Shared 2024 - MEng - TB VM - data/Jim Woodhouse/ruler_grid_acc_3.mat`
+- `ruler_grid_acc_3.mat`, a ruler grid FRF from the instrument-admittance data (kept locally, not in the repo)
 
 ## Bugs
 

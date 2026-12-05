@@ -3,7 +3,7 @@
 **Date:** 2026-08-10 · **Status:** approved by Tore (chat), implementation on
 branch `worktree-schoukens-bla` · **Method references:** Tore's notes
 `schoukens_bla_method_basic.html` + `schoukens_bla_method_miso.html`
-(OneDrive, BOSE/2024_Matt_Bryan/methods — not in repo).
+(kept locally, not in repo).
 
 ## Goal
 
