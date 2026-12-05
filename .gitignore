@@ -53,3 +53,8 @@ webui/playwright-report/
 # Real measurement archives used for local import testing (JW's files,
 # ~40 MB) — see dev/2026-07-10-round10-jw-feedback.md. Not source.
 dev/example_data/
+
+# Local-only notes: folder paths and file names that name people or
+# projects, plus the overlap validation's label -> file key. Kept for
+# records and debugging; never committed (see dev/local/local-paths.md).
+dev/local/
