@@ -5,10 +5,16 @@ third-octave band (edges 2818.4 and 3548.1 Hz) with ``estimate_overlap``,
 measured as velocity, ``frf_kind`` given, and the spacing model and
 mode-shape kurtosis the data were made with. For an overlap ``m`` and ``R``
 half-power widths per band: ``eta = (f_hi - f_lo)/(R*3150)``,
-``n = m/(eta*3150)``, ``df = eta*3150/6``, simulated over
-``(0.8*f_lo, 1.2*f_hi)``, which is also the ``f_range``; seeds 0 to S-1.
-The true overlap is ``n*eta*f_c`` at the band's exact centre (3162.3 Hz),
-0.4 % above the case's ``m``.
+``n = m/(eta*3150)``, ``df = eta*3150/bins`` with 6 bins per half-power
+width, or 12 at R = 10, simulated over ``(0.8*f_lo, 1.2*f_hi)``, which is
+also the ``f_range``; seeds 0 to S-1. The true overlap is ``n*eta*f_c`` at
+the band's exact centre (3162.3 Hz), 0.4 % above the case's ``m``.
+
+R = 10 runs at 12 bins per half-power width because the 'under-resolved'
+gate judges the raw correlation half-width, which at R = 10 reads about a
+third of the true one: at 6 bins it reads about 2 and the band is flagged.
+One limit case (point, m = 3, R = 10, 6 bins per width) checks that it is
+'under-resolved' in most seeds.
 
 Criteria, pooling the band over the seeds:
 
@@ -31,12 +37,12 @@ Criteria, pooling the band over the seeds:
   and with ``shapes='sin'`` at ``alpha = 2.25``.
 
 A criterion that fails by more than two binomial standard errors (at its
-threshold and the case's N) would be marked ``xfail(strict=True)`` with the
-measured value; none does. One that fails within two is noise at this S: it
-is marked non-strict with the measured value and reported as a
-criterion-design issue. No threshold is loosened. Wrong-model runs (random
-spacing read as 'wl') print their median ``m`` bias with ``-s`` and assert
-nothing about it.
+threshold and the case's N; for the median ``eta``, the fraction of seeds
+past the limit against one half) is marked ``xfail(strict=True)`` with the
+measured value. One that fails within two is noise at this S: it is marked
+``xfail(strict=False)`` with the measured value and its distance in standard
+errors. No threshold is loosened. Wrong-model runs (random spacing read as
+'wl') print their median ``m`` bias with ``-s`` and assert nothing about it.
 
 Reference: J. Woodhouse and R. S. Langley (2012). Interpreting the input
 admittance of violins and guitars. Acta Acustica united with Acustica 98,
@@ -58,7 +64,8 @@ _IB = _BAND['nominal'].index(F_NOM)
 F_LO, F_HI = _BAND['lower'][_IB], _BAND['upper'][_IB]
 F_C = _BAND['centre'][_IB]
 F_RANGE = (0.8 * F_LO, 1.2 * F_HI)
-BINS_PER_WIDTH = 6        # df = eta*3150/BINS_PER_WIDTH
+BINS_PER_WIDTH = 6        # df = eta*3150/bins, R > 10
+BINS_PER_WIDTH_R10 = 12   # at R = 10, where the raw width reads about a third of the true one
 S = 30                    # seeds per case
 
 
@@ -71,12 +78,13 @@ class Case(NamedTuple):
     shapes: str = 'gaussian'
     alpha: float = 3.0
     read: str | None = None       # spacing model read with; None for the simulated one
+    bins: float = BINS_PER_WIDTH  # frequency bins per half-power width
 
     @property
     def id(self):
         read = f'-read-{self.read}' if self.read else ''
         shapes = '' if self.shapes == 'gaussian' else f'-{self.shapes}-a{self.alpha:g}'
-        return f'{self.kind}-{self.spacing}{read}{shapes}-m{self.m:g}-R{self.R:g}'
+        return f'{self.kind}-{self.spacing}{read}{shapes}-m{self.m:g}-R{self.R:g}-b{self.bins:g}'
 
 
 @dataclass
@@ -104,7 +112,7 @@ def _run(case):
     """Estimate the 3150 Hz band of ``case`` for seeds 0 to S-1 and print a summary."""
     eta = (F_HI - F_LO) / (case.R * F_NOM)
     n = case.m / (eta * F_NOM)
-    df = eta * F_NOM / BINS_PER_WIDTH
+    df = eta * F_NOM / case.bins
     regime, eta_ratio, covered, agree, m_ratio = [], [], [], [], []
     for seed in range(S):
         f, Y = ov.synthetic_frf(n, eta, F_RANGE, df, spacing=case.spacing, shapes=case.shapes,
@@ -138,12 +146,17 @@ def _run(case):
     return s
 
 
-POINT = [Case(m, R, 'point') for R in (10, 100) for m in (0.3, 1, 3, 10)]
+def _bins(R):
+    return BINS_PER_WIDTH_R10 if R <= 10 else BINS_PER_WIDTH
+
+
+POINT = [Case(m, R, 'point', bins=_bins(R)) for R in (10, 100) for m in (0.3, 1, 3, 10)]
 POINT += [Case(0.3, 1000, 'point'), Case(1, 1000, 'point')]
 POINT += [Case(1, 100, 'point', spacing='random'), Case(1, 100, 'point', spacing='even')]
 SIN = [Case(m, 100, 'point', shapes='sin', alpha=2.25) for m in (1, 3, 10)]
-TRANSFER = [Case(m, R, 'transfer') for R in (10, 100) for m in (0.3, 1, 3)]
+TRANSFER = [Case(m, R, 'transfer', bins=_bins(R)) for R in (10, 100) for m in (0.3, 1, 3)]
 CASES = POINT + SIN + TRANSFER
+LIMIT = Case(3, 10, 'point', bins=6)    # the raw width reads about 2 bins: 'under-resolved'
 WRONG = [Case(m, 100, 'point', spacing='random', read='wl') for m in (1, 3, 10)]
 WRONG += [Case(3, 100, 'transfer', spacing='random', read='wl')]
 
@@ -174,22 +187,16 @@ def _sigmas(measured, threshold, n):
     return (measured - threshold) / np.sqrt(threshold * (1 - threshold) / n)
 
 
-# No criterion fails by more than 2 binomial standard errors at S = 30, so none
-# is a strict xfail. These fail within 2 sigma of their threshold, which is noise
-# at this S: they are marked non-strict (so another BLAS cannot flip the suite
-# either way) and reported as criterion-design issues. case id -> reason.
-_R10_ETA = ("at R = 10 the 'statistical' seeds read eta low and the 'under-resolved' "
-            "ones report the raw w/f_c; ")
+# No criterion fails by more than 2 standard errors at S = 30, so none is a
+# strict xfail. These fail within 2 of their threshold, which is noise at this S
+# (R51): non-strict, so another BLAS cannot flip the suite either way.
+# case id -> reason.
 ETA_NOISE = {
-    'transfer-wl-m1-R10': ('within 2 sigma (-0.6): median eta/eta_true 0.812 over 29 seeds, '
-                           '0.850 over 200 seeds; ' + _R10_ETA + '0.77 and 0.18 over 200'),
-    'transfer-wl-m3-R10': ('within 2 sigma (-0.4): median eta/eta_true 0.826 over 30 seeds, '
-                           '0.852 over 200 seeds; ' + _R10_ETA + '0.81 and 0.18 over 200'),
+    'point-wl-m10-R10-b12': ("within 2 sigma (-0.2): median eta/eta_true 1.191 over 29 seeds, "
+                             "1.076 over 200 seeds (+1.5 sigma inside); the 'separate' and "
+                             "'under-resolved' seeds read about 2x"),
 }
-GROSS_NOISE = {
-    'point-wl-m1-R100': ('within 2 sigma (-0.2): coverage 14/29 = 0.48, 0.62 over 200 seeds '
-                         '(misses 35 above, 39 below)'),
-}
+GROSS_NOISE = {}
 
 
 def _params(cases, noise=None):
@@ -251,6 +258,14 @@ def test_reim_and_variance_intervals_overlap(case):
     frac = float(s.agree.mean())
     assert frac >= 0.80, (f'overlap {int(s.agree.sum())}/{s.agree.size} = {frac:.2f} '
                           f'of the statistical seeds')
+
+
+def test_r10_at_six_bins_per_width_is_under_resolved():
+    """R = 10 at 6 bins per half-power width: the raw width reads about 2 bins,
+    so the band is 'under-resolved' in most seeds."""
+    s = _run(LIMIT)
+    n = s.regimes.get('under-resolved', 0)
+    assert n > S / 2, f"'under-resolved' in {n}/{S} seeds: {s.regimes}"
 
 
 @pytest.mark.parametrize('case', WRONG, ids=[c.id for c in WRONG])
