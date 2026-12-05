@@ -12,14 +12,21 @@ Run from anywhere; the checkout this script sits in is the one imported:
 
 ``--smoke``: m 0.5 and 2.0, R 10 and 40, all 12 tables, 4 trials.
 ``--full``: 15 m values log-spaced over 0.1 to 30, 9 R values log-spaced
-over 5 to 1000, all 12 tables, 64 trials unless ``--trials`` says otherwise.
+over 5 to 1000, all 12 tables, 380 trials unless ``--trials`` says
+otherwise: the shipped grid and trial count, so a rebuild with no
+``--trials`` does not overwrite the shipped tables with noisier ones.
+About two hours at 8 workers.
 
 Trials per R: ``--trials`` is the count at the largest R. With
 ``--R-exponent p`` (default 0, the same count everywhere) a column of
 smaller R draws ``ceil(trials * (R_max/R)**p)`` trials, at most
-``--max-trials``. A statistic's spread falls roughly as ``1/sqrt(R)``
-while a trial's cost grows with R, so ``p = 1`` gives every column about
-the same relative noise.
+``--max-trials``. The pilot for the shipped tables measured the spread of
+the median r falling only as about ``R**-0.26`` (not ``1/sqrt(R)``: r is a
+fourth-moment statistic with heavy-tailed modal constants), while a
+trial's cost grows about as ``R**0.6``; the allocation that buys the
+least noise for the cost scales the trials as the spread over the square
+root of the cost, about ``R**-0.6``, i.e. ``p`` near 0.6. The shipped
+tables use ``p = 0``.
 """
 import argparse
 import math
@@ -33,7 +40,7 @@ import numpy as np
 REPO = Path(__file__).resolve().parents[2]
 GRIDS = {
     'smoke': dict(m=[0.5, 2.0], R=[10.0, 40.0], trials=4),
-    'full': dict(m=list(np.geomspace(0.1, 30, 15)), R=list(np.geomspace(5, 1000, 9)), trials=64),
+    'full': dict(m=list(np.geomspace(0.1, 30, 15)), R=list(np.geomspace(5, 1000, 9)), trials=380),
 }
 
 
@@ -68,7 +75,8 @@ def main(argv=None):
                    help='module to write')
     p.add_argument('--seed', type=int, default=0, help='base seed')
     p.add_argument('--trials', type=int, default=None,
-                   help='trials per cell at the largest R (default 4 for --smoke, 64 for --full)')
+                   help='trials per cell at the largest R (default 4 for --smoke, 380 for '
+                        '--full, the shipped count)')
     p.add_argument('--R-exponent', type=float, default=0.0, dest='R_exponent',
                    help='trials scale as (R_max/R)**p below the largest R (default 0)')
     p.add_argument('--max-trials', type=int, default=None,

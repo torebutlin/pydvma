@@ -155,10 +155,12 @@ def generate_tables(m_grid, R_grid, *, kinds=_KINDS, spacings=SPACINGS,
     copy the largest simulated ``R`` for the same ``m`` (with its trial
     count) and are listed in ``'filled'``.
 
-    The spread of a band statistic falls roughly as ``1/sqrt(R)`` (a band
-    of ``R`` half-power widths holds about ``R`` independent samples) while
-    the cost of a trial grows with ``R``, so ``trials_by_R`` lets small-R
-    cells draw more trials than large-R ones.
+    The cost of a trial grows with ``R`` (about as ``R**0.6``), so
+    ``trials_by_R`` lets small-R cells draw more trials than large-R ones.
+    The spread of the median ``r`` was measured (in the pilot for the
+    shipped tables) to fall only as about ``R**-0.26``, not ``1/sqrt(R)``:
+    ``r`` is a fourth-moment statistic, set at low m by a few modes and the
+    heavy tail of the modal constants.
 
     Returns a dict with ``'version'`` (``ESTIMATOR_VERSION``),
     ``'m_grid'``, ``'R_grid'``, ``'trials'``, ``'seed'``, ``'filled'`` (a

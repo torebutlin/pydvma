@@ -1,5 +1,6 @@
 import importlib.util, sys
 import math, numpy as np, pytest
+from pathlib import Path
 from pydvma import _overlap_calib as cal
 from pydvma._overlap_stats import ESTIMATOR_VERSION
 
@@ -210,3 +211,32 @@ def test_shipped_median_r_is_monotone_in_m():
                 if not rise <= 0.5 * max(hw[i, j], hw[i + 1, j]):
                     bad.append((key, i, j, rise, max(hw[i, j], hw[i + 1, j])))
     assert not bad, bad
+
+
+def test_regenerated_cell_matches_the_shipped_table():
+    # what ESTIMATOR_VERSION guards: a change to band_statistics or synthetic_frf that
+    # moves the statistics leaves the shipped tables describing another estimator. One
+    # shipped cell (point, 'wl', third octaves, m = 1.15, R = 9.7), regenerated with
+    # 100 trials and a seed the shipped run did not use, must put its median r and w
+    # within half the shipped cell's 16-84 % half-width (measured 0.06 and 0.14)
+    t = cal.load_tables()
+    key, i, j = 'point|wl|third-octave', 6, 1
+    new = cal.generate_tables([t['m_grid'][i]], [t['R_grid'][j]], kinds=('point',),
+                              spacings=('wl',), bands=('third-octave',), trials=100,
+                              seed=20261205)['tables'][key]
+    for name in ('r', 'w'):
+        q16, q50, q84 = (np.array(q, dtype=float)[i, j] for q in t['tables'][key][name])
+        assert abs(new[name][1][0][0] - q50) <= 0.5 * (q84 - q16) / 2, (name, new[name][1][0][0],
+                                                                        q50, (q84 - q16) / 2)
+
+
+def test_make_tables_full_defaults_match_the_shipped_tables():
+    # a rebuild with --full and no --trials writes the shipped grid at the shipped count
+    spec = importlib.util.spec_from_file_location(
+        '_make_tables', Path(__file__).resolve().parents[1] / 'dev' / 'overlap' / 'make_tables.py')
+    mt = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mt)
+    t, full = cal.load_tables(), mt.GRIDS['full']
+    assert full['trials'] == t['trials'] == 380
+    np.testing.assert_allclose(full['m'], t['m_grid'], rtol=1e-12)
+    np.testing.assert_allclose(full['R'], t['R_grid'], rtol=1e-12)
