@@ -546,7 +546,8 @@ def test_statistical_bands_say_where_m_comes_from():                    # report
     assert lower                                    # the transfer line's top bands
     pool = ov.estimate_overlap(_lines(3), measurement_type='vel', pooled=True).pooled
     ok = [k for k, g in enumerate(pool.regime) if g == 'statistical']
-    assert ok and all(pool.reason[k].startswith('3 of 3 lines are statistical; m from the median')
+    assert ok and all(pool.reason[k].split('; ')[1].startswith('m from the median over the lines')
+                      and pool.reason[k].split('; ')[0].endswith('of 3 lines are statistical')
                       for k in ok)
 
 def test_statistical_band_near_the_resolution_limit_is_flagged():      # R56
@@ -568,3 +569,32 @@ def test_statistical_band_near_the_resolution_limit_is_flagged():      # R56
     res, eta, df = _band_3150(3, 30, 12, 0)          # 12 bins: no caution
     assert res.lines[0].regime[0] == 'statistical' and res.lines[0].hw_bins[0] >= 6
     assert 'resolution' not in res.lines[0].reason[0]
+
+def _axis_bins(f, lo, hi):
+    return int(np.searchsorted(f, hi, side='left') - np.searchsorted(f, lo, side='left'))
+
+def test_default_range_starts_at_the_lowest_band_holding_min_band_bins():   # R57
+    # an instrument file's 1.22 Hz axis: the old floor, 3000*df, was 3.7 kHz
+    f, Y = ov.synthetic_frf(0.1, 0.01, (1.22, 6000), 1.22, rng=np.random.default_rng(1))
+    res = ov.estimate_overlap(_tf(f, Y), measurement_type='vel')
+    lo, hi = res.settings['f_range']
+    assert lo == res.f_lo[0] and hi == pytest.approx(0.45 * 2 * f[-1])
+    assert res.fc[0] == pytest.approx(199.5, rel=1e-3)          # the 200 Hz band: 37 bins
+    assert _axis_bins(f, res.f_lo[0], res.f_hi[0]) >= ov.MIN_BAND_BINS
+    below = ov.acoustics.band_table('third-octave', 0.0, res.f_lo[0])
+    assert _axis_bins(f, below['lower'][-1], below['upper'][-1]) < ov.MIN_BAND_BINS
+    # several lines: the finest axis sets the floor, the highest 0.45*fs the top
+    g, Z = ov.synthetic_frf(0.1, 0.01, (0.61, 9000), 0.61, rng=np.random.default_rng(2))
+    two = ov.estimate_overlap([(_tf(f, Y), 0), (_tf(g, Z), 0)], measurement_type='vel')
+    assert two.fc[0] == pytest.approx(100.0, rel=1e-3)          # 0.61 Hz: the 100 Hz band
+    assert two.settings['f_range'][1] == pytest.approx(0.45 * 2 * g[-1])
+    octave = ov.estimate_overlap(_tf(f, Y), measurement_type='vel', bands='octave')
+    assert octave.fc[0] == pytest.approx(63.1, rel=1e-3)        # 44.7-89.1 Hz: 36 bins
+
+def test_default_range_when_no_band_holds_min_band_bins():
+    # a 10 Hz axis to 190 Hz: no band below 0.45*fs holds 32 bins, so the range starts at
+    # the first positive bin and every band is 'empty' for too few bins
+    f, Y = ov.synthetic_frf(0.05, 0.05, (10, 190), 10.0, rng=np.random.default_rng(3))
+    line = ov.estimate_overlap(_tf(f, Y), measurement_type='vel').lines[0]
+    assert line.regime and all(g == 'empty' for g in line.regime)
+    assert all(r.startswith('too few bins') for r in line.reason)

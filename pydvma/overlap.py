@@ -99,7 +99,7 @@ band statistic. A shorter run is read as data."""
 
 UNDER_RESOLVED_BINS = 3.0
 """Fewest frequency bins in the RAW correlation half-width ``w`` before a band
-is 'under-resolved'. Also sets the default lower frequency limit.
+is 'under-resolved'.
 
 At small R (half-power widths per band) the raw width under-reads the true
 one (``w_est/w_true`` about 0.35 at R of about 10), so a heavily damped band
@@ -151,7 +151,6 @@ REGIMES = ('statistical', 'separate', 'under-resolved', 'empty', 'noise')
 
 _TYPES = ('acc', 'vel', 'dsp')
 _FRF_KINDS = ('auto', 'point', 'transfer')
-_ETA0 = 0.001          # loss factor the default lower limit resolves (UNDER_RESOLVED_BINS bins)
 _TOP_FRACTION = 0.45   # default upper limit, as a fraction of fs
 _SETTLE = 0.01         # the fallback iteration stops when eta changes by less than this fraction
 _XTOL = 1e-4           # root tolerance in ln(eta)
@@ -419,19 +418,22 @@ def _note_fill(line, rows, fill):
             line.reason[k] = f'{line.reason[k]}; {note}' if line.reason[k] else note
 
 
-def _default_range(f, df, bands):
-    """Default ``(f_lo, f_hi)``: the first bin resolving ``_ETA0`` to 0.45*fs, fs = 2*f[-1].
+def _default_range(axes, bands):
+    """Default ``(f_lo, f_hi)`` over the frequency axes ``axes`` of the lines.
 
-    When no whole band of the ``bands`` ladder fits in that range (the first
-    bin lies above 0.45*fs, or too close below it), the range starts at the
-    first positive bin instead, so the bands still exist and get regimes.
+    ``f_hi`` is the largest ``0.45*fs`` over the axes, fs = 2*f[-1]. ``f_lo``
+    is the lower edge of the lowest band of the ``bands`` ladder below
+    ``f_hi`` that holds at least ``MIN_BAND_BINS`` bins of the finest axis
+    (the smallest step), so the per-band gates judge the resolution; when
+    no band holds that many, the first positive bin of the finest axis.
     """
-    top = _TOP_FRACTION * 2.0 * f[-1]
-    low = UNDER_RESOLVED_BINS * df / _ETA0
-    if low < top:
-        low = float(f[min(int(np.searchsorted(f, low, side='left')), f.size - 1)])
-        if acoustics.band_table(bands, low, top)['centre']:
-            return low, top
+    top = max(_TOP_FRACTION * 2.0 * float(f[-1]) for f in axes)
+    f = min(axes, key=lambda a: (a[-1] - a[0]) / (a.size - 1))
+    tab = acoustics.band_table(bands, 0.0, top)
+    for lo, hi in zip(tab['lower'], tab['upper']):
+        n = np.searchsorted(f, hi, side='left') - np.searchsorted(f, lo, side='left')
+        if n >= MIN_BAND_BINS:
+            return lo, top
     pos = f[f > 0]
     return (float(pos[0]) if pos.size else top), top
 
@@ -1322,7 +1324,7 @@ def estimate_overlap(tf_data, channel=0, *, measurement_type='acc', frf_kind='au
         measurement_type: what the FRF measures, 'acc', 'vel' or 'dsp'; 'auto' takes the type a point FRF suggests (``suggest_measurement_type``) on the bins outside 'noise' bands, else 'acc'.
         frf_kind: 'auto' to detect point or transfer, or 'point' or 'transfer' to force it.
         bands: 'octave' or 'third-octave'.
-        f_range: ``(f_lo, f_hi)`` in Hz, or None for the first bin with UNDER_RESOLVED_BINS bins per half-power width at eta = 0.001 (``3*df/0.001``) up to ``0.45*fs``, fs = 2*f[-1]; from the first positive bin instead when that range holds no whole band; with several lines, the span of their ranges.
+        f_range: ``(f_lo, f_hi)`` in Hz, ``f_lo < f_hi``, holding at least one whole band, or None for the default: from the lower edge of the lowest band of the ``bands`` ladder that holds at least ``MIN_BAND_BINS`` bins (from the first positive bin when none does) up to ``0.45*fs``, fs = 2*f[-1]; with several lines, the bins are counted on the finest line's axis (the smallest step) and the top is the largest of the lines' ``0.45*fs``. The per-band gates then judge each band's resolution, so the lowest bands of the default range often read 'empty' or 'under-resolved'.
         spacing: natural-frequency spacing model of the tables, one of 'wl', 'random' or 'even'.
         alpha: kurtosis of the mode shapes; 3 for Gaussian shapes.
         band_decay: True to also fill ``eta_decay`` and ``eta_decay_trusted`` from the band decay of each line's impulse response (``analysis.calculate_damping_by_band``), a cross-check on the other routes; with ``pooled`` the pooled value in a band is the median of the lines' trusted values there.
@@ -1359,8 +1361,7 @@ def estimate_overlap(tf_data, channel=0, *, measurement_type='acc', frf_kind='au
             if not np.array_equal(f, data[0][1]):
                 raise ValueError(f"pooled needs one frequency axis: {label!r} differs")
     if f_range is None:
-        ranges = [_default_range(f, df, bands) for _, f, df, _ in data]
-        f_range = (min(r[0] for r in ranges), max(r[1] for r in ranges))
+        f_range = _default_range([f for _, f, _, _ in data], bands)
     f_range = (float(f_range[0]), float(f_range[1]))
     tab = acoustics.band_table(bands, *f_range)
     fc, f_lo, f_hi = (np.array(tab[key], dtype=float) for key in ('centre', 'lower', 'upper'))
