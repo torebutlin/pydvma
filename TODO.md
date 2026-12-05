@@ -743,9 +743,58 @@ could do much better.
      the tables can later be re-derived, smoothed in m or bootstrapped
      without rerunning.
 - **Rebuilding.** `python dev/overlap/make_tables.py --full --workers N
-  --trials T --seed 0`. Check two independent half-runs (`--seed 1`,
-  `--seed 2`) agree before shipping. Any change to the preprocessing or the
+  --seed 0` (`--full` defaults to the shipped 380 trials; `--trials T`
+  overrides). Check two independent half-runs (`--seed 1`, `--seed 2`)
+  agree before shipping. Any change to the preprocessing or the
   statistics bumps `ESTIMATOR_VERSION` and regenerates every table.
+  `tests/test_overlap_calib.py` regenerates one shipped cell (100 trials,
+  about 3 s) and checks it against the shipped medians.
+
+### Overlap core follow-ups (final review, 2026-12-05)
+
+Deferred by the final review of the overlap core (they change estimates
+and need their own validation, or are housekeeping). The lab-data report
+is `dev/2026-12-05-overlap-validation.md`.
+
+- **Peaks are found on a padded range**, which the final review flagged
+  for modes at the band edges. Probably part of the n low bias (median
+  n/n_true 0.80 on synthetic data, Task 7). Check how a mode at or just
+  past a band edge is counted, and in which band.
+- **Transfer-table α scaling is approximate.** `alpha_scale` rescales
+  the transfer tables by (α−1)/2 as it does the point tables, but the
+  transfer product u·v of two independent shapes has kurtosis α², so
+  that factor is only approximate there; check it against simulation.
+- **Octave bands near f_max.** `sliding_hann_mean` truncates its window
+  at the end of the axis, so for an octave band near f_max the top rows'
+  window (up to f·√2) is one-sided and their sliding means D and P are
+  biased. Decide whether to correct those rows or leave them out.
+- **One `curves_at(R)` in `_overlap_calib`** for `invert_m`,
+  `_median_read` and `evidence`, which each interpolate the tables in R
+  their own way (review item M9.4).
+- **NaN η_lo/η_hi leave n_lo/n_hi NaN** beside a finite m interval; the
+  n interval should come from what is finite, or say why it is missing.
+- **The near-limit caution misses a seed whose raw width over-reads.** At
+  m = 3, R = 30, 6 bins per width, 13 of 14 'statistical' seeds carry it;
+  seed 5 reads a raw half-width of 6.11 bins with η 3.06× the truth and
+  has none (non-strict xfail in `tests/test_overlap_acceptance.py`). A
+  raw-width threshold high enough to catch it would also flag most
+  well-resolved bands (at 12 bins per width the raw half-widths span
+  4.3–12.2); the resolution axis (tables item 4 above) is the fix.
+- **The default top (0.45·fs) reaches past an instrument FRF's reliable
+  range.** With the default `f_range`, four instrument lines that are
+  point by name (both cellos, the unnamed admittance, one keyboard line)
+  read 'transfer': above ~5–10 kHz Re H changes sign, so 'auto' suggests
+  no type and falls back to 'acc' (fraction 0.18–0.31); with
+  `fallback_type='vel'` they still read 0.70–0.90. Over the report's
+  analysis range they read point (fraction 1.00). Pass `f_range`, or find a
+  trusted top from the data.
+- **Run the zero-margin acceptance cases once on Windows or another
+  BLAS** (rows 6, 13, 16 and 19 of the report's synthetic table pass with
+  no margin; a seed could flip).
+- **`tests/test_overlap_acceptance.py` adds about 65 s** to every pytest
+  run; mark it slow or cache its runs.
+- **Split `pydvma/overlap.py`** when plan 2 touches it: pooling and
+  `evidence` are clean seams.
 
 ## Backlog — hardware, acquisition & the next PC session
 
