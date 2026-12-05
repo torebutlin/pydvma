@@ -92,6 +92,11 @@ from ._overlap_stats import (_MIN_FIT_AMP, _RHO_AMP_SIGMAS, _RHO_HALF, ESTIMATOR
 MIN_BAND_BINS = 32
 """Fewest finite bins a band needs; below it the band is 'empty'."""
 
+CONSTANT_RUN_BINS = 100
+"""Shortest run of consecutive identical complex FRF values that is dropped as a fill
+(a placeholder, not data): its bins are NaN before the type and kind votes and every
+band statistic. A shorter run is read as data."""
+
 UNDER_RESOLVED_BINS = 3.0
 """Fewest frequency bins in the RAW correlation half-width ``w`` before a band
 is 'under-resolved'. Also sets the default lower frequency limit.
@@ -388,6 +393,30 @@ def _axis_and_frf(tf, ch, label):
                          f"{f.size} bins that are not evenly spaced (a BLA estimate keeps "
                          "only its excited bins)")
     return f, df, H
+
+
+def _fill_mask(H):
+    """True on the bins of every run of at least ``CONSTANT_RUN_BINS`` consecutive
+    identical values of ``H`` (NaN never equals NaN, so NaN bins start no run)."""
+    H = np.asarray(H)
+    mask = np.zeros(H.size, dtype=bool)
+    if H.size < CONSTANT_RUN_BINS:
+        return mask
+    same = np.concatenate(([0], (H[1:] == H[:-1]).astype(np.int8), [0]))
+    edges = np.flatnonzero(np.diff(same))       # same[s:e] True: bins s to e are equal
+    for s, e in zip(edges[0::2], edges[1::2]):
+        if e - s + 1 >= CONSTANT_RUN_BINS:
+            mask[s:e + 1] = True
+    return mask
+
+
+def _note_fill(line, rows, fill):
+    """Add to each band's reason how many of its bins were a fill (``_fill_mask``)."""
+    for k, (i0, i1) in enumerate(rows):
+        n = int(np.count_nonzero(fill[i0:i1]))
+        if n:
+            note = f'{n} bins dropped: constant values (a fill), not data'
+            line.reason[k] = f'{line.reason[k]}; {note}' if line.reason[k] else note
 
 
 def _default_range(f, df, bands):
@@ -1098,7 +1127,12 @@ def estimate_overlap(tf_data, channel=0, *, measurement_type='acc', frf_kind='au
     """Estimate loss factor, modal overlap and modal density band by band.
 
     Each line's FRF column is multiplied by its ``channel_cal_factors``
-    entry, as displayed, and converted to mobility (``to_mobility``). The
+    entry, as displayed, and converted to mobility (``to_mobility``). A run
+    of at least ``CONSTANT_RUN_BINS`` consecutive identical values in the
+    column is a fill (a placeholder written past the end of a measurement,
+    for example), not data: its bins, and the coherence there, are NaN
+    before anything below, and each band that loses bins to it says how
+    many in its reason ("constant values (a fill), not data"). The
     noise gates (rule 2 below) run first, since neither depends on the kind.
     The kind is then decided on the finite bins of the band range outside
     'noise' bands (all of the band range when no band, or every band, is
@@ -1310,7 +1344,12 @@ def estimate_overlap(tf_data, channel=0, *, measurement_type='acc', frf_kind='au
         sel = (f >= span[0]) & (f < span[1])
         rows = [(int(np.searchsorted(f, lo, side='left')), int(np.searchsorted(f, hi, side='left')))
                 for lo, hi in zip(f_lo, f_hi)]
+        fill = _fill_mask(H)
         coherence = _usable_coherence(tf, ch)
+        if fill.any():                  # a placeholder, not data: NaN before every vote
+            H = np.where(fill, complex(np.nan, np.nan), H)
+            if coherence is not None:
+                coherence = np.where(fill, np.nan, coherence)
 
         def gate(mt):
             """Mobility for ``mt``, its noise floor, the gates, and the bins with signal."""
@@ -1346,6 +1385,7 @@ def estimate_overlap(tf_data, channel=0, *, measurement_type='acc', frf_kind='au
         stats = _estimate_line(line, f, Y, rows, fc, f_lo, f_hi, kind, spacing, bands, alpha,
                                tables, noise_Y2=noise_Y2, noise_why=why,
                                gated=noise_Y2 is not None or coherence is not None)
+        _note_fill(line, rows, fill)
         _fill_mass(line, _line_unit(tf, ch))
         if band_decay and fc.size:
             _fill_decay(line, f, Y, fc, f_lo, f_hi, bands)

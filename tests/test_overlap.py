@@ -506,3 +506,27 @@ def test_band_at_one_and_a_half_bins_per_width_is_under_resolved():     # R45, R
     assert line.regime[0] == 'under-resolved'
     assert line.eta[0] == pytest.approx(line.hw_bins[0] * df / res.fc[0])   # raw w/f_c
     assert np.isnan(line.eta_lo[0]) and np.isnan(line.eta_hi[0])
+
+
+def test_constant_fill_is_dropped_before_the_kind_vote():               # R59
+    # a point FRF whose top holds the constant -1 + 0j from 5 kHz: the fill votes
+    # Re Y < 0 and, read as data, classes the line transfer and the clean bands with it
+    f, Y = ov.synthetic_frf(0.1, 0.01, (500, 8000), 0.5, rng=np.random.default_rng(1))
+    filled = Y.copy()
+    filled[f >= 5000] = -1 + 0j
+    kw = dict(measurement_type='vel', f_range=(1700, 7900))
+    res = ov.estimate_overlap(_tf(f, Y), **kw)
+    clean, line = res.lines[0], ov.estimate_overlap(_tf(f, filled), **kw).lines[0]
+    assert line.kind == clean.kind == 'point' and not line.polarity_flipped
+    below = [k for k in range(res.fc.size) if res.f_hi[k] <= 5000]
+    above = [k for k in range(res.fc.size) if res.f_hi[k] > 5000]
+    assert len(below) >= 3 and above
+    for k in below:
+        assert line.regime[k] == clean.regime[k] == 'statistical'
+        assert line.m[k] == pytest.approx(clean.m[k], rel=0.05)
+        assert 'fill' not in line.reason[k]
+    for k in above:
+        assert 'constant values (a fill), not data' in line.reason[k]
+    lost = [k for k in above if res.f_lo[k] >= 5000]          # every bin is fill
+    assert lost and all(line.regime[k] == 'empty' and line.n_bins[k] == 0 for k in lost)
+    assert ov.CONSTANT_RUN_BINS == 100
