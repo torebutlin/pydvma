@@ -147,7 +147,8 @@ T60_ETA = 3 * math.log(10) / math.pi
 """Loss factor from a reverberation time: ``eta = T60_ETA / (f*T60)``."""
 
 REGIMES = ('statistical', 'separate', 'under-resolved', 'empty', 'noise')
-"""Band regimes, in no particular order; see the module docstring."""
+"""Band regimes; see the module docstring for each. The order breaks ties in the
+pooled result's majority vote: of regimes with equal counts, the first listed wins."""
 
 _TYPES = ('acc', 'vel', 'dsp')
 _FRF_KINDS = ('auto', 'point', 'transfer')
@@ -221,7 +222,7 @@ class LineResult:
         M: mass in kg, from a calibrated point FRF.
         M_lo: lower end of the mass's interval.
         M_hi: upper end of the mass's interval.
-        mass_reason: why there is no mass ('' when there is one, or before it is computed).
+        mass_reason: why the line has no mass: it cannot give one (not a point FRF, no TF unit, a unit that is not the measured-as type), or no band gives one; '' when some band has a mass. A band with a density ``n`` but no mass says why in its ``reason``; an 'empty' or 'noise' band has no ``n``.
         Y_dir: band mean of the sliding direct field, complex.
         r: fluctuation variance statistic of ``band_statistics``.
         s: Re+Im statistic of ``band_statistics`` (point FRF only).
@@ -356,18 +357,49 @@ class OverlapResult:
         return _json(self)
 
 
+def _is_tf(x):
+    """True for a TfData-like object (it has ``tf_data`` and ``freq_axis``)."""
+    return hasattr(x, 'tf_data') and hasattr(x, 'freq_axis')
+
+
 def _line_specs(tf_data, channel):
-    """``[(TfData, column, label)]`` for one TfData or a list of ``(TfData, channel)``."""
-    if isinstance(tf_data, (list, tuple)):
+    """``[(TfData, column, label)]`` for one TfData, one bare ``(TfData, channel)``
+    tuple, or a list of ``(TfData, channel)`` lines (a bare TfData item takes
+    ``channel``).
+
+    Raises:
+        TypeError: an item that is not a TfData or a ``(TfData, channel)`` pair, or a
+            channel that is not an integer.
+        ValueError: a channel that is not a column of its TfData.
+    """
+    if isinstance(tf_data, tuple) and len(tf_data) == 2 and _is_tf(tf_data[0]) \
+            and not _is_tf(tf_data[1]):
+        items = [tf_data]                       # one line, (TfData, channel)
+    elif isinstance(tf_data, (list, tuple)):
         items = [it if isinstance(it, (list, tuple)) else (it, channel) for it in tf_data]
     else:
         items = [(tf_data, channel)]
     out = []
-    for i, (tf, ch) in enumerate(items):
+    for i, item in enumerate(items):
+        if len(item) != 2 or not _is_tf(item[0]):
+            what = type(item[0] if isinstance(item, (list, tuple)) and len(item) == 2
+                        else item).__name__
+            raise TypeError(f"tf_data must be a TfData or a list of (TfData, channel) lines; "
+                            f"line {i} is {what}")
+        tf, ch = item
+        try:
+            ch = operator.index(ch)
+        except TypeError:
+            raise TypeError(f"line {i}'s channel must be an integer, got {ch!r}") from None
         label = getattr(tf, 'test_name', None) or f'line {i}'
-        if np.ndim(tf.tf_data) == 2 and np.shape(tf.tf_data)[1] > 1:
-            label += f' ch{int(ch)}'
-        out.append((tf, int(ch), label))
+        shape = np.shape(tf.tf_data)
+        n_cols = shape[1] if len(shape) == 2 else 1
+        if n_cols > 1:
+            label += f' ch{ch}'
+        if not 0 <= ch < n_cols:
+            raise ValueError(f"channel {ch} is not a column of {label!r} ({n_cols} "
+                             f"column{'s' if n_cols != 1 else ''})")
+        out.append((tf, ch, label))
     return out
 
 
@@ -606,14 +638,27 @@ def _noise_y2(tf, ch, td, f, mt, label):
     return np.abs(to_mobility(f, np.sqrt(out) * _cal_factor(tf, ch), mt)) ** 2
 
 
-def _usable_coherence(tf, ch):
+def _usable_coherence(tf, ch, n_bins, label):
     """The line's coherence column, or None when there is none or it is at least
-    ``_COHERENCE_ONE`` everywhere (one frame's coherence is 1 and says nothing)."""
+    ``_COHERENCE_ONE`` everywhere (one frame's coherence is 1 and says nothing).
+
+    Raises:
+        ValueError: the coherence has no column ``ch``, or not ``n_bins`` bins.
+    """
     c = getattr(tf, 'tf_coherence', None)
     if c is None:
         return None
     c = np.asarray(c, dtype=float)
-    c = c[:, ch] if c.ndim == 2 else c.ravel()
+    if c.ndim == 2:
+        if not 0 <= ch < c.shape[1]:
+            raise ValueError(f"the coherence of {label!r} has {c.shape[1]} columns; the line is "
+                             f"column {ch}")
+        c = c[:, ch]
+    else:
+        c = c.ravel()
+    if c.size != n_bins:
+        raise ValueError(f"the coherence of {label!r} has {c.size} bins for {n_bins} frequency "
+                         "bins")
     finite = c[np.isfinite(c)]
     return c if np.any(finite < _COHERENCE_ONE) else None
 
@@ -666,8 +711,13 @@ def _resolve_type(suggested, frf_kind, fallback):
 def _fit_modes(modal_data, channel):
     """``(fn, zeta, c)`` of a ModalData for one channel: Hz, damping ratios, ``a*cos(p)``.
 
-    Raises ValueError when ``channel`` is not a channel of the fit.
+    A ModalData with no modes (no ``fn`` yet, or every mode deleted) gives empty
+    arrays: no fitted modes. Raises ValueError when ``channel`` is not a
+    channel of a fit that has modes.
     """
+    if getattr(modal_data, 'fn', None) is None or not len(getattr(modal_data, 'M', [])):
+        empty = np.zeros(0)
+        return empty, empty, empty
     fn = np.atleast_1d(np.asarray(modal_data.fn, dtype=float))
     zn = np.atleast_1d(np.asarray(modal_data.zn, dtype=float))
     if not fn.size:
@@ -888,7 +938,9 @@ def _line_unit(tf, ch):
 
 def _fill_mass(line, unit):
     """Set ``M = n/(4*Re<Y>)`` per band with ``n``'s interval, on the SI mobility,
-    or ``mass_reason`` when the line cannot give a mass."""
+    or ``mass_reason`` when the line cannot give a mass or no band gives one. A
+    band with a density ``n`` but no mass (``Re<Y>`` not positive) says so in its
+    reason."""
     motion, scale = motion_per_newton(unit)
     if line.kind != 'point':
         line.mass_reason = 'not a point FRF'
@@ -904,6 +956,13 @@ def _fill_mass(line, unit):
             line.M = np.where(good, line.n / four_re, np.nan)
             line.M_lo = np.where(good, line.n_lo / four_re, np.nan)
             line.M_hi = np.where(good, line.n_hi / four_re, np.nan)
+        has_n = np.isfinite(line.n)
+        for k in np.flatnonzero(has_n & ~good):
+            note = 'no mass: Re<Y> is not positive'
+            line.reason[k] = f'{line.reason[k]}; {note}' if line.reason[k] else note
+        if not np.isfinite(line.M).any():
+            line.mass_reason = ('no band has a modal density n' if not has_n.any() else
+                                'Re<Y> is not positive in any band with a modal density n')
 
 
 def _fill_decay(line, f, Y, fc, f_lo, f_hi, bands):
@@ -946,6 +1005,26 @@ def _majority(regimes):
     return best, regimes.count(best)
 
 
+def _nanmedian(x):
+    """The median of the finite values of ``x``; NaN, without a warning, when there are none."""
+    x = np.asarray(x, dtype=float)
+    x = x[~np.isnan(x)]
+    return float(np.median(x)) if x.size else float('nan')
+
+
+def _nanaverage(values, weights):
+    """The weighted mean over axis 0 of ``values`` (real or complex), skipping NaN
+    entries with their weights; NaN where every entry is NaN."""
+    v = np.asarray(values)
+    w = np.broadcast_to(np.asarray(weights, dtype=float).reshape((-1,) + (1,) * (v.ndim - 1)),
+                        v.shape)
+    ok = ~np.isnan(v)
+    total = np.sum(np.where(ok, w, 0.0), axis=0)
+    with np.errstate(divide='ignore', invalid='ignore'):
+        out = np.sum(np.where(ok, v * w, 0), axis=0) / total
+    return np.where(total > 0, out, np.nan)
+
+
 def _pooled_rho(stats, weights):
     """The mean autocorrelation of ``stats`` weighted by ``weights``, over the lags every
     line has, and the Lorentzian refitted to it as ``band_statistics`` fits one line's:
@@ -956,7 +1035,7 @@ def _pooled_rho(stats, weights):
     lags = stats[0].lags_hz[:L]
     if not L:
         return lags, np.zeros(0), nan, nan
-    rho = np.average([st.rho[:L] for st in stats], axis=0, weights=weights)
+    rho = _nanaverage([st.rho[:L] for st in stats], weights)
     below = np.flatnonzero(rho < _RHO_HALF)
     k0 = int(below[0]) + 1 if below.size else L
     min_amp = max(_MIN_FIT_AMP, _RHO_AMP_SIGMAS / math.sqrt(np.sum(weights)))
@@ -972,18 +1051,19 @@ def _mean_stats(stats):
     the mean of a heavy-tailed ``r`` (a transfer FRF's is) lies above it and
     would read ``m`` low. ``Y_dir``, ``y2_mean`` and ``rho`` are means
     weighted by the lines' bin counts, and the width is refitted to the mean
-    ``rho`` (``_pooled_rho``). ``n_bins`` is the lines' total; ``peaks`` is
-    empty.
+    ``rho`` (``_pooled_rho``). Every median and mean skips a line's NaN
+    value, so one NaN line does not blank the pool. ``n_bins`` is the lines'
+    total; ``peaks`` is empty.
     """
     nan = float('nan')
     weights = np.array([st.n_bins for st in stats], dtype=float)
     lags, rho, w_hz, a = _pooled_rho(stats, weights)
     hw_bins = w_hz / lags[0] if lags.size else nan
     rho_fit = _lorentzian(lags, a, w_hz) if np.isfinite(w_hz) else np.full(lags.size, nan)
-    return BandStats(int(weights.sum()), float(np.median([st.r for st in stats])),
-                     float(np.median([st.s for st in stats])), float(w_hz), float(hw_bins), lags,
-                     rho, rho_fit, complex(np.average([st.Y_dir for st in stats], weights=weights)),
-                     float(np.average([st.y2_mean for st in stats], weights=weights)),
+    return BandStats(int(weights.sum()), _nanmedian([st.r for st in stats]),
+                     _nanmedian([st.s for st in stats]), float(w_hz), float(hw_bins), lags,
+                     rho, rho_fit, complex(_nanaverage([st.Y_dir for st in stats], weights)),
+                     float(_nanaverage([st.y2_mean for st in stats], weights)),
                      np.zeros(0, dtype=int), float(a))
 
 
@@ -1043,7 +1123,7 @@ def _bootstrap_m(stats, R, kind, spacing, bands, alpha, tables):
     draws = np.full(BOOTSTRAP_DRAWS, nan)
     for d in range(BOOTSTRAP_DRAWS):
         counts = np.bincount(rng.integers(0, r.size, r.size), minlength=r.size)
-        inv = _median_read(float(np.median(np.repeat(r, counts))), R, kind, spacing, bands, alpha,
+        inv = _median_read(_nanmedian(np.repeat(r, counts)), R, kind, spacing, bands, alpha,
                            tables)
         draws[d] = math.inf if inv.lower_bound else inv.m
     draws = draws[~np.isnan(draws)]
@@ -1246,7 +1326,9 @@ def estimate_overlap(tf_data, channel=0, *, measurement_type='acc', frf_kind='au
     scale, ``motion_per_newton``); ``M_lo`` and ``M_hi`` come from ``n_lo``
     and ``n_hi``, and a band without ``n`` has no mass. It needs a point
     FRF whose TF unit is a motion per newton that matches the
-    measured-as type in use; otherwise ``mass_reason`` says why.
+    measured-as type in use; otherwise ``mass_reason`` says why, as it
+    does when no band gives a mass. A band with ``n`` whose ``Re<Y>`` is
+    not positive has no mass, and its reason says so.
 
     Several lines are each estimated as above. With ``pooled`` they are also
     pooled into ``OverlapResult.pooled``, a ``LineResult`` labelled
@@ -1320,29 +1402,40 @@ def estimate_overlap(tf_data, channel=0, *, measurement_type='acc', frf_kind='au
     Returns an ``OverlapResult``.
 
     Args:
-        tf_data: a TfData, or a list of ``(TfData, channel)`` lines.
-        channel: the TfData column, when ``tf_data`` is one TfData.
+        tf_data: a TfData, one ``(TfData, channel)`` tuple, or a list of ``(TfData, channel)`` lines (a bare TfData in the list takes ``channel``).
+        channel: the TfData column, when ``tf_data`` is one TfData; a column of it, from 0.
         measurement_type: what the FRF measures, 'acc', 'vel' or 'dsp'; 'auto' takes the type a point FRF suggests (``suggest_measurement_type``) on the bins outside 'noise' bands, else ``fallback_type`` (a transfer FRF suggests none, and with ``frf_kind='transfer'`` no suggestion is taken).
         fallback_type: the type 'auto' resolves to when the FRF suggests none, 'acc', 'vel' or 'dsp' (the app passes its Fit card's setting); unused unless ``measurement_type`` is 'auto'.
         frf_kind: 'auto' to detect point or transfer, or 'point' or 'transfer' to force it.
         bands: 'octave' or 'third-octave'.
         f_range: ``(f_lo, f_hi)`` in Hz, ``f_lo < f_hi``, holding at least one whole band, or None for the default: from the lower edge of the lowest band of the ``bands`` ladder that holds at least ``MIN_BAND_BINS`` bins (from the first positive bin when none does) up to ``0.45*fs``, fs = 2*f[-1]; with several lines, the bins are counted on the finest line's axis (the smallest step) and the top is the largest of the lines' ``0.45*fs``. The per-band gates then judge each band's resolution, so the lowest bands of the default range often read 'empty' or 'under-resolved'.
         spacing: natural-frequency spacing model of the tables, one of 'wl', 'random' or 'even'.
-        alpha: kurtosis of the mode shapes; 3 for Gaussian shapes.
+        alpha: kurtosis of the mode shapes; 3 for Gaussian shapes. It must be finite and above 1 for 'wl' and 'even' spacing (above 0 for 'random'), where the tables' rescaling ``alpha_scale`` is positive.
         band_decay: True to also fill ``eta_decay`` and ``eta_decay_trusted`` from the band decay of each line's impulse response (``analysis.calculate_damping_by_band``), a cross-check on the other routes; with ``pooled`` the pooled value in a band is the median of the lines' trusted values there.
         pooled: True to also pool the lines into ``OverlapResult.pooled``; they must be of one kind and on one frequency axis.
         modal_data: a ModalData fitted to the same structure, or None. It is a reference only and never changes the headline values: ``n_fit``, ``eta_fit`` and ``fit_count`` are filled in the bands it spans (``f_lo`` at least its lowest ``fn`` and ``f_hi`` at most its highest), whatever their regime; fitted modes in a band stop it being 'empty' for too few peaks; and ``alpha_fit`` with its interval reports the mode-shape kurtosis the fit suggests, which is never used in place of ``alpha``.
         modal_channel: the fit's channel to read, or None for each line's own ``channel``.
-        time_data: the impulse record the TF was computed from, as one frame of the whole record: a TimeData for every line, a list of TimeData (or None) aligned with the lines, or None for no noise gate from a time record. The noise floor is taken from the response's last DECAY_TAIL_FRACTION of the record with its linear trend (offset and slope) removed, so a DC-coupled channel's offset or a settling drift does not count as noise.
+        time_data: the time record the TF was computed from: a TimeData for every line, a list of TimeData (or None) aligned with the lines, or None for no noise gate from a time record. Pass it only for an impulse test whose TF is one frame over the whole record: the noise floor is taken from the response's last DECAY_TAIL_FRACTION of the record, which is noise only after an impulse has decayed (a noise-excited record's tail is response), and it is scaled to the whole record's DFT, which a TF averaged over frames is not. The tail's linear trend (offset and slope) is removed first, so a DC-coupled channel's offset or a settling drift does not count as noise.
 
     Raises:
         ValueError: an unknown ``measurement_type``, ``fallback_type``,
-            ``frf_kind``, ``bands`` or ``spacing``, a line whose frequency axis is not uniform, a
-            ``time_data`` list whose length is not the number of lines, a
-            time record without the line's response or force column, or
+            ``frf_kind``, ``bands`` or ``spacing``; an ``alpha`` the
+            tables cannot be rescaled to (not finite, or at most 1 for
+            'wl' or 'even' spacing, at most 0 for 'random'); an
+            ``f_range`` that is not two finite frequencies with
+            ``f_lo < f_hi``, or a given or default ``f_range`` that holds
+            no whole band; a channel that is not a column of its TfData; a
+            line whose frequency axis is not uniform; a coherence whose
+            length is not the line's number of bins, or without the
+            line's column; a ``time_data`` list whose length is not the
+            number of lines, a time record with fewer than two samples,
+            or one without the line's response or force column; or
             ``pooled`` with lines of more than one kind ("pooled needs
             lines of one kind: ...") or on different frequency axes
             ("pooled needs one frequency axis: <label> differs").
+        TypeError: a ``tf_data`` item that is not a TfData or a
+            ``(TfData, channel)`` pair, a channel that is not an integer,
+            or a ``time_data`` record that is not a TimeData or None.
         RuntimeError: the calibration tables are for another estimator version.
     """
     for name, value, known in (('measurement_type', measurement_type, _TYPES + ('auto',)),
@@ -1352,23 +1445,44 @@ def estimate_overlap(tf_data, channel=0, *, measurement_type='acc', frf_kind='au
                                ('spacing', spacing, SPACINGS)):
         if value not in known:
             raise ValueError(f"{name} must be one of {known}, got {value!r}")
+    if not (math.isfinite(alpha) and alpha_scale(alpha, spacing) > 0):
+        floor = 0 if spacing == 'random' else 1
+        raise ValueError(f"alpha must be a finite kurtosis above {floor} for spacing {spacing!r}, "
+                         f"got {alpha!r}")
+    if f_range is not None:
+        given = (float(f_range[0]), float(f_range[1]))
+        if not (math.isfinite(given[0]) and math.isfinite(given[1]) and given[0] < given[1]):
+            raise ValueError(f"f_range must be (f_lo, f_hi) in Hz with f_lo < f_hi, got "
+                             f"{tuple(f_range)}")
     tables = load_tables()
 
     specs = _line_specs(tf_data, channel)
     records = time_data if isinstance(time_data, (list, tuple)) else [time_data] * len(specs)
     if len(records) != len(specs):
         raise ValueError(f"time_data has {len(records)} records for {len(specs)} lines")
+    for i, td in enumerate(records):
+        if td is not None and not isinstance(td, TimeData):
+            raise TypeError(f"time_data must be a TimeData, a list of TimeData (or None), or "
+                            f"None; record {i} is {type(td).__name__}")
+        if td is not None and np.shape(td.time_data)[0] < 2:
+            raise ValueError(f"time_data record {i} has {np.shape(td.time_data)[0]} samples; the "
+                             "noise floor needs the whole impulse record")
     data = [(label, *_axis_and_frf(tf, ch, label)) for tf, ch, label in specs]
     if pooled:
         for label, f, _, _ in data[1:]:
             if not np.array_equal(f, data[0][1]):
                 raise ValueError(f"pooled needs one frequency axis: {label!r} differs")
-    if f_range is None:
+    default = f_range is None
+    if default:
         f_range = _default_range([f for _, f, _, _ in data], bands)
     f_range = (float(f_range[0]), float(f_range[1]))
     tab = acoustics.band_table(bands, *f_range)
     fc, f_lo, f_hi = (np.array(tab[key], dtype=float) for key in ('centre', 'lower', 'upper'))
-    span = (f_lo[0], f_hi[-1]) if fc.size else f_range
+    if not fc.size:
+        raise ValueError(f"{'the default f_range' if default else 'f_range'} "
+                         f"({f_range[0]:g}, {f_range[1]:g}) Hz holds no whole {bands} band"
+                         + ("; the frequency axis is too short" if default else "; widen it"))
+    span = (f_lo[0], f_hi[-1])
 
     ratio = BAND_RATIOS[bands]
     lines, inputs, line_stats = [], [], []
@@ -1377,7 +1491,7 @@ def estimate_overlap(tf_data, channel=0, *, measurement_type='acc', frf_kind='au
         rows = [(int(np.searchsorted(f, lo, side='left')), int(np.searchsorted(f, hi, side='left')))
                 for lo, hi in zip(f_lo, f_hi)]
         fill = _fill_mask(H)
-        coherence = _usable_coherence(tf, ch)
+        coherence = _usable_coherence(tf, ch, f.size, label)
         if fill.any():                  # a placeholder, not data: NaN before every vote
             H = np.where(fill, complex(np.nan, np.nan), H)
             if coherence is not None:

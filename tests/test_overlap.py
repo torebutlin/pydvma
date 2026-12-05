@@ -57,7 +57,14 @@ def test_reversed_point_frf_is_flipped_and_json_clean():
     f, Y = ov.synthetic_frf(0.1, 0.01, (500, 8000), 0.5, rng=np.random.default_rng(6))
     res = ov.estimate_overlap(_tf(f, -Y), measurement_type='vel')
     assert res.lines[0].polarity_flipped and res.lines[0].kind == 'point'
-    json.dumps(res.to_dict())
+    json.dumps(res.to_dict(), allow_nan=False)                   # the engine's contract
+    f, Y = ov.synthetic_frf(0.05, 0.05, (500, 8000), 0.5, rng=np.random.default_rng(0))
+    res = ov.estimate_overlap(_tf(f, Y), measurement_type='vel')
+    line, d = res.lines[0], json.loads(json.dumps(res.to_dict(), allow_nan=False))['lines'][0]
+    k = int(np.argmin(np.abs(res.fc - 3150)))                    # a lower bound: m_hi is inf
+    assert np.isinf(line.m_hi[k]) and d['m_hi'][k] == 'inf'
+    assert np.isnan(line.eta_decay[k]) and d['eta_decay'][k] is None
+    assert d['Y_dir'][k] == [line.Y_dir[k].real, line.Y_dir[k].imag]
 
 def test_under_resolved_band_with_fewer_than_two_peaks_is_empty():
     f, Y = ov.synthetic_frf(0.003, 0.0003, (500, 8000), 0.5, rng=np.random.default_rng(0))
@@ -114,6 +121,7 @@ def test_reim_route_agrees_with_variance_route():
     f, Y = ov.synthetic_frf(0.1, 0.01, (500, 8000), 0.5, rng=np.random.default_rng(9))
     line = ov.estimate_overlap(_tf(f, Y), measurement_type='vel').lines[0]
     ok = [i for i, g in enumerate(line.regime) if g == 'statistical']
+    assert ok
     assert all(line.m_reim_lo[i] <= line.m_var_hi[i] and line.m_var_lo[i] <= line.m_reim_hi[i] for i in ok)
 
 def _hammer_record(dc=0.0):
@@ -615,3 +623,85 @@ def test_auto_type_falls_back_to_the_given_type_for_transfer_frfs():   # R58
     for bad in ('auto', 'velocity', None):
         with pytest.raises(ValueError, match='fallback_type'):
             ov.estimate_overlap(_tf(f, Y), measurement_type='auto', fallback_type=bad)
+
+
+def test_lines_and_channels_are_checked():
+    f, Y = ov.synthetic_frf(0.1, 0.01, (500, 8000), 0.5, rng=np.random.default_rng(1))
+    tf = _tf(f, Y)
+    one = ov.estimate_overlap((tf, 0), measurement_type='vel')       # a bare (TfData, channel)
+    assert len(one.lines) == 1
+    assert one.lines[0].m == pytest.approx(ov.estimate_overlap(tf, measurement_type='vel').lines[0].m,
+                                           nan_ok=True)
+    for ch in (1, -1):
+        for arg in ((tf,), ([(tf, ch)],)):
+            with pytest.raises(ValueError, match=f'channel {ch} is not a column'):
+                ov.estimate_overlap(*arg, channel=ch, measurement_type='vel')
+    with pytest.raises(TypeError, match='line 1 is int'):
+        ov.estimate_overlap([tf, 0], measurement_type='vel')
+    with pytest.raises(TypeError, match='channel must be an integer'):
+        ov.estimate_overlap([(tf, 0.5)], measurement_type='vel')
+
+def test_coherence_and_time_record_are_checked():
+    f, Y = ov.synthetic_frf(0.1, 0.01, (500, 8000), 0.5, rng=np.random.default_rng(1))
+    tf = _tf(f, Y)
+    tf.tf_coherence = np.full((f.size - 10, 1), 0.5)
+    with pytest.raises(ValueError, match=f'coherence .* has {f.size - 10} bins for {f.size}'):
+        ov.estimate_overlap(tf, measurement_type='vel')
+    tf.tf_coherence = None
+    with pytest.raises(TypeError, match='time_data'):
+        ov.estimate_overlap(tf, measurement_type='vel', time_data=np.zeros((100, 2)))
+    td, htf = _hammer_record()
+    td.time_data = td.time_data[:1]
+    with pytest.raises(ValueError, match='samples'):
+        ov.estimate_overlap(htf, measurement_type='vel', time_data=td)
+
+def test_alpha_and_f_range_are_checked_up_front():
+    f, Y = ov.synthetic_frf(0.1, 0.01, (500, 8000), 0.5, rng=np.random.default_rng(1))
+    tf = _tf(f, Y)
+    for spacing, alpha in (('wl', 1.0), ('wl', 0.5), ('even', 1.0), ('wl', float('nan')),
+                           ('random', 0.0), ('wl', float('inf'))):
+        with pytest.raises(ValueError, match='alpha'):
+            ov.estimate_overlap(tf, measurement_type='vel', spacing=spacing, alpha=alpha)
+    assert ov.estimate_overlap(tf, measurement_type='vel', spacing='random', alpha=0.5).lines
+    with pytest.raises(ValueError, match='no whole third-octave band'):
+        ov.estimate_overlap(tf, measurement_type='vel', f_range=(1000, 1100))
+    for bad in ((2000, 1000), (1000, 1000), (float('nan'), 2000)):
+        with pytest.raises(ValueError, match='f_lo < f_hi'):
+            ov.estimate_overlap(tf, measurement_type='vel', f_range=bad)
+    g = np.array([0.0, 1.0])                         # a default range with no whole band
+    with pytest.raises(ValueError, match='default f_range .* no whole'):
+        ov.estimate_overlap(_tf(g, np.array([1 + 1j, 1 + 1j])), measurement_type='vel')
+
+def test_empty_modal_data_is_no_fitted_modes():
+    f, Y = ov.synthetic_frf(0.1, 0.01, (500, 8000), 0.5, rng=np.random.default_rng(1))
+    line = ov.estimate_overlap(_tf(f, Y), measurement_type='vel', modal_data=ds.ModalData()).lines[0]
+    assert np.isnan(line.n_fit).all() and line.alpha_fit_modes == 0
+    bare = ov.estimate_overlap(_tf(f, Y), measurement_type='vel').lines[0]
+    assert line.regime == bare.regime
+
+def test_every_nan_mass_has_a_reason():
+    # a transfer FRF forced to 'point' has bands where Re<Y> is not positive
+    f, Y = ov.synthetic_frf(0.1, 0.01, (500, 8000), 0.5, kind='transfer',
+                            rng=np.random.default_rng(3))
+    line = ov.estimate_overlap(_tf(f, Y, units=['(m/s)/N']), measurement_type='vel',
+                               frf_kind='point').lines[0]
+    assert line.mass_reason == '' and np.isfinite(line.M).any()
+    no_mass = [k for k in range(line.M.size) if np.isnan(line.M[k])]
+    with_n = [k for k in no_mass if np.isfinite(line.n[k])]
+    assert with_n and all('no mass: Re<Y> is not positive' in line.reason[k] for k in with_n)
+    assert all(line.regime[k] in ('empty', 'noise') for k in no_mass if k not in with_n)
+    # no band with a density: the line says so
+    f, Y = ov.synthetic_frf(0.05, 0.05, (10, 190), 10.0, rng=np.random.default_rng(3))
+    line = ov.estimate_overlap(_tf(f, Y, units=['(m/s)/N']), measurement_type='vel').lines[0]
+    assert np.isnan(line.M).all() and line.mass_reason == 'no band has a modal density n'
+
+def test_pooled_statistics_skip_a_nan_member():
+    from dataclasses import replace
+    res = ov.estimate_overlap(_lines(3), measurement_type='vel')
+    k = res.lines[0].regime.index('statistical')
+    stats = [d['stats'][k] for d in res._inputs['lines']]
+    holed = [replace(stats[0], r=float('nan'), rho=np.where(np.arange(stats[0].rho.size) == 2,
+                                                            np.nan, stats[0].rho))] + stats[1:]
+    pooled = ov._mean_stats(holed)
+    assert pooled.r == pytest.approx(np.median([st.r for st in stats[1:]]))
+    assert np.isfinite(pooled.rho).all() and np.isfinite(pooled.w_hz)
