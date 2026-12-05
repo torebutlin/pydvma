@@ -727,11 +727,18 @@ could do much better.
      copied from the largest simulated R for that m. m = 30 at R = 1000 is
      30,000 modes.
   3. Extend R to 2000 (the design's range; shipped is 5–1000) and densify
-     the 15 × 9 (m, R) grid to cut interpolation error.
+     the 15 × 9 (m, R) grid to cut interpolation error. The R = 1000 edge
+     bites now: at m = 1, R = 1000 about half the seeds read past the
+     tables and fall back to 'separate' (14/30 in the acceptance run).
   4. A resolution axis (3–6 bins per half-power width). The tables assume
-     the ≥ 3-bin readings match the 6-bin generation.
-  5. A mode-shape axis (e.g. sin·sin, α = 9/4) if the α-rescaling check
-     fails.
+     the ≥ 3-bin readings match the 6-bin generation. At small R the raw
+     width under-reads (~0.35 of true at R ≈ 10), so the gate, which judges
+     the raw width, needs ~9+ bins per width before a heavily damped band
+     counts as resolved. A resolution axis would let it judge the true
+     width.
+  5. A mode-shape axis (e.g. sin·sin, α = 9/4). Needed, not conditional:
+     with sin·sin shapes (α = 2.25) read as Gaussian, m reads 15–23 % high
+     at m = 10 over 200 seeds.
   6. Keep the raw per-trial statistics as well as the three quantiles, so
      the tables can later be re-derived, smoothed in m or bootstrapped
      without rerunning.
