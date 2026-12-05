@@ -657,9 +657,10 @@ def _signal_bins(sel, rows, why):
     return use if use.any() else sel
 
 
-def _resolve_type(suggested, frf_kind):
-    """The measured-as type 'auto' resolves to: the suggested one, else 'acc'."""
-    return suggested if suggested is not None and frf_kind != 'transfer' else 'acc'
+def _resolve_type(suggested, frf_kind, fallback):
+    """The measured-as type 'auto' resolves to: the suggested one (a point FRF's),
+    unless the kind is forced to 'transfer', else ``fallback``."""
+    return suggested if suggested is not None and frf_kind != 'transfer' else fallback
 
 
 def _fit_modes(modal_data, channel):
@@ -1139,7 +1140,7 @@ def _pool(lines, line_stats, fc, f_lo, f_hi, spacing, bands, alpha, tables):
 def estimate_overlap(tf_data, channel=0, *, measurement_type='acc', frf_kind='auto',
                      bands='third-octave', f_range=None, spacing='wl', alpha=3.0,
                      band_decay=False, pooled=False, modal_data=None, modal_channel=None,
-                     time_data=None) -> OverlapResult:
+                     time_data=None, fallback_type='acc') -> OverlapResult:
     """Estimate loss factor, modal overlap and modal density band by band.
 
     Each line's FRF column is multiplied by its ``channel_cal_factors``
@@ -1155,10 +1156,10 @@ def estimate_overlap(tf_data, channel=0, *, measurement_type='acc', frf_kind='au
     'noise'): a point FRF has ``Re Y > 0`` on at least ``POINT_FRACTION`` of
     them; one with ``Re Y > 0`` on at most ``1 - POINT_FRACTION`` is a
     point FRF of reversed polarity and is negated. The 'auto' type is
-    suggested from the same bins: the gates first run with the type the
-    whole band range suggests, and run again when the bins outside 'noise'
-    bands suggest another. Non-finite bins are dropped from every
-    statistic.
+    suggested from the same bins (``fallback_type`` when they suggest none,
+    as for a transfer FRF): the gates first run with the type the whole
+    band range suggests, and run again when the bins outside 'noise' bands
+    suggest another. Non-finite bins are dropped from every statistic.
 
     The bands are the IEC ladder ``bands`` inside ``f_range``. Each band's
     statistics come from ``_overlap_stats.band_statistics`` and its regime
@@ -1321,7 +1322,8 @@ def estimate_overlap(tf_data, channel=0, *, measurement_type='acc', frf_kind='au
     Args:
         tf_data: a TfData, or a list of ``(TfData, channel)`` lines.
         channel: the TfData column, when ``tf_data`` is one TfData.
-        measurement_type: what the FRF measures, 'acc', 'vel' or 'dsp'; 'auto' takes the type a point FRF suggests (``suggest_measurement_type``) on the bins outside 'noise' bands, else 'acc'.
+        measurement_type: what the FRF measures, 'acc', 'vel' or 'dsp'; 'auto' takes the type a point FRF suggests (``suggest_measurement_type``) on the bins outside 'noise' bands, else ``fallback_type`` (a transfer FRF suggests none, and with ``frf_kind='transfer'`` no suggestion is taken).
+        fallback_type: the type 'auto' resolves to when the FRF suggests none, 'acc', 'vel' or 'dsp' (the app passes its Fit card's setting); unused unless ``measurement_type`` is 'auto'.
         frf_kind: 'auto' to detect point or transfer, or 'point' or 'transfer' to force it.
         bands: 'octave' or 'third-octave'.
         f_range: ``(f_lo, f_hi)`` in Hz, ``f_lo < f_hi``, holding at least one whole band, or None for the default: from the lower edge of the lowest band of the ``bands`` ladder that holds at least ``MIN_BAND_BINS`` bins (from the first positive bin when none does) up to ``0.45*fs``, fs = 2*f[-1]; with several lines, the bins are counted on the finest line's axis (the smallest step) and the top is the largest of the lines' ``0.45*fs``. The per-band gates then judge each band's resolution, so the lowest bands of the default range often read 'empty' or 'under-resolved'.
@@ -1334,8 +1336,8 @@ def estimate_overlap(tf_data, channel=0, *, measurement_type='acc', frf_kind='au
         time_data: the impulse record the TF was computed from, as one frame of the whole record: a TimeData for every line, a list of TimeData (or None) aligned with the lines, or None for no noise gate from a time record. The noise floor is taken from the response's last DECAY_TAIL_FRACTION of the record with its linear trend (offset and slope) removed, so a DC-coupled channel's offset or a settling drift does not count as noise.
 
     Raises:
-        ValueError: an unknown ``measurement_type``, ``frf_kind``, ``bands``
-            or ``spacing``, a line whose frequency axis is not uniform, a
+        ValueError: an unknown ``measurement_type``, ``fallback_type``,
+            ``frf_kind``, ``bands`` or ``spacing``, a line whose frequency axis is not uniform, a
             ``time_data`` list whose length is not the number of lines, a
             time record without the line's response or force column, or
             ``pooled`` with lines of more than one kind ("pooled needs
@@ -1344,6 +1346,7 @@ def estimate_overlap(tf_data, channel=0, *, measurement_type='acc', frf_kind='au
         RuntimeError: the calibration tables are for another estimator version.
     """
     for name, value, known in (('measurement_type', measurement_type, _TYPES + ('auto',)),
+                               ('fallback_type', fallback_type, _TYPES),
                                ('frf_kind', frf_kind, _FRF_KINDS),
                                ('bands', bands, tuple(BAND_RATIOS)),
                                ('spacing', spacing, SPACINGS)):
@@ -1389,11 +1392,11 @@ def estimate_overlap(tf_data, channel=0, *, measurement_type='acc', frf_kind='au
 
         mt = measurement_type
         if mt == 'auto':
-            mt = _resolve_type(suggest_measurement_type(H[sel]), frf_kind)
+            mt = _resolve_type(suggest_measurement_type(H[sel]), frf_kind, fallback_type)
         Y, noise_Y2, snr, why, use = gate(mt)
         suggested = suggest_measurement_type(H[use])
-        if measurement_type == 'auto' and _resolve_type(suggested, frf_kind) != mt:
-            mt = _resolve_type(suggested, frf_kind)      # the bins with signal suggest another type
+        if measurement_type == 'auto' and _resolve_type(suggested, frf_kind, fallback_type) != mt:
+            mt = _resolve_type(suggested, frf_kind, fallback_type)   # the bins with signal suggest another
             Y, noise_Y2, snr, why, use = gate(mt)
         found, fraction = detect_kind(Y[use])
         kind = {'auto': found, 'transfer': 'transfer',
@@ -1440,7 +1443,8 @@ def estimate_overlap(tf_data, channel=0, *, measurement_type='acc', frf_kind='au
         else:
             _fill_mass(pool, units.pop())
 
-    settings = {'measurement_type': measurement_type, 'frf_kind': frf_kind, 'bands': bands,
+    settings = {'measurement_type': measurement_type, 'fallback_type': fallback_type,
+                'frf_kind': frf_kind, 'bands': bands,
                 'f_range': list(f_range), 'spacing': spacing, 'alpha': float(alpha),
                 'band_decay': bool(band_decay), 'pooled': bool(pooled),
                 'estimator_version': ESTIMATOR_VERSION}

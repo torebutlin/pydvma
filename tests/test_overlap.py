@@ -598,3 +598,20 @@ def test_default_range_when_no_band_holds_min_band_bins():
     line = ov.estimate_overlap(_tf(f, Y), measurement_type='vel').lines[0]
     assert line.regime and all(g == 'empty' for g in line.regime)
     assert all(r.startswith('too few bins') for r in line.reason)
+
+def test_auto_type_falls_back_to_the_given_type_for_transfer_frfs():   # R58
+    f, Y = ov.synthetic_frf(0.1, 0.01, (500, 8000), 0.5, kind='transfer',
+                            rng=np.random.default_rng(7))
+    line = ov.estimate_overlap(_tf(f, Y), measurement_type='auto').lines[0]
+    assert line.suggested_type is None and line.measurement_type == 'acc'      # the default
+    res = ov.estimate_overlap(_tf(f, Y), measurement_type='auto', fallback_type='vel')
+    assert res.lines[0].measurement_type == 'vel' and res.lines[0].kind == 'transfer'
+    assert res.settings['fallback_type'] == 'vel'
+    f, Y = ov.synthetic_frf(0.1, 0.01, (500, 8000), 0.5, rng=np.random.default_rng(5))
+    point = ov.estimate_overlap(_tf(f, Y), measurement_type='auto', fallback_type='dsp').lines[0]
+    assert point.measurement_type == 'vel' and point.kind == 'point'     # suggested wins
+    given = ov.estimate_overlap(_tf(f, Y), measurement_type='dsp', fallback_type='vel').lines[0]
+    assert given.measurement_type == 'dsp'                               # only 'auto' falls back
+    for bad in ('auto', 'velocity', None):
+        with pytest.raises(ValueError, match='fallback_type'):
+            ov.estimate_overlap(_tf(f, Y), measurement_type='auto', fallback_type=bad)
