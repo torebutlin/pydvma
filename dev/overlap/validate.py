@@ -34,8 +34,19 @@ Per line (one FRF column):
    inside half the window and a relative residual of at most 0.3 are kept as
    a one-channel ModalData, and the line is estimated again with it.
 
+Reference A is independent of the estimator only where the file carries its
+own fit (source 'file'). The peak fits (source 'peaks') are partly circular:
+the peaks fitted are the estimator's own counted peaks, their windows are
+five of its correlation half-widths, the width check rejects a fit wider than
+half that window, and only the bands it calls 'separate' or 'under-resolved'
+are fitted, so an unresolved band read as 'statistical' cannot show up as a
+miss. The report gives the two sources apart.
+
 The default range of ``estimate_overlap`` is also run on every line (no
-decay, no fit), for the datasets table.
+decay, no fit), for the datasets table. The lines whose kind the file name
+states are also run with the measured-as type forced to 'acc' and to 'vel',
+over the analysis range and over 0.5–8 kHz, for the threshold section
+(``kind_variants``).
 """
 import argparse
 import collections
@@ -98,17 +109,21 @@ INSTRUMENTS = ('keyboard', 'cello', 'guitar', 'banjo head', 'admittance')
 UPPER_HZ = (('keyboard', 5000.0), ('banjo head', 10000.0), ('cello', 10000.0),
             ('admittance', 5000.0), ('ruler', 5000.0), ('beam', 10000.0))
 
-# Reference values read by hand from Woodhouse & Langley (2012), at
-# third-octave centres. Violin: the test violin, Fig 6 (m, Eq 19 solid line),
-# Fig 7 (mean spacing, Hz) and Fig 8 (mass, kg); Fig 17b (six violins, m
-# range). Guitar: Fig 16c (Re<Y>, (m/s)/N, solid and dashed lines) and
-# Fig 13c (Q of 24 guitars, central range).
+# Reference values from Woodhouse & Langley (2012), at third-octave centres.
+# Violin: the test violin, Fig 6 (m, Eq 19 solid line), Fig 7 (mean spacing,
+# Hz) and Fig 8 (mass, kg); Fig 17b (six violins, m range: the lowest and the
+# highest curve at the centre). Fig 6 (500-3150 Hz) and Fig 17b were read off
+# the figures' pixels (the coloured curve pixels in the columns either side of
+# the centre, on axes calibrated from the tick marks); Fig 6 at 4000 Hz (off
+# the top of the plotted range there), Figs 7, 8 and the guitar values by eye.
+# Guitar: Fig 16c (Re<Y>, (m/s)/N, solid and dashed lines) and Fig 13c (Q of
+# 24 guitars, central range).
 WL_VIOLIN = {  # fc: (m Fig 6, spacing Fig 7, mass Fig 8, m range Fig 17b)
-    500: (0.33, 52, 0.40, (0.33, 0.42)), 630: (0.42, 41, 0.38, (0.3, 0.5)),
-    800: (0.5, 90, 0.18, (0.35, 0.6)), 1000: (0.65, 30, 0.42, (0.27, 0.6)),
-    1250: (1.2, 35, 0.40, (0.5, 1.1)), 1600: (1.7, 22, 0.31, (1.2, 3.2)),
-    2000: (4.6, 9, 0.75, (1.4, 3.6)), 2500: (3.0, 15, 0.30, (1.3, 3.0)),
-    3150: (4.5, 15, 0.70, (0.2, 2.0)), 4000: (6.0, 13, 1.3, (1.8, 3.7)),
+    500: (0.32, 52, 0.40, (0.34, 0.41)), 630: (0.42, 41, 0.38, (0.29, 0.42)),
+    800: (0.5, 90, 0.18, (0.32, 0.56)), 1000: (0.68, 30, 0.42, (0.27, 0.78)),
+    1250: (1.2, 35, 0.40, (0.46, 1.4)), 1600: (1.9, 22, 0.31, (1.25, 3.2)),
+    2000: (4.6, 9, 0.75, (1.6, 3.5)), 2500: (2.9, 15, 0.30, (1.0, 2.5)),
+    3150: (4.0, 15, 0.70, (0.5, 2.1)), 4000: (6.0, 13, 1.3, (1.8, 3.9)),
 }
 WL_GUITAR_REY = {500: (0.0088, 0.0078), 1000: (0.0075, 0.0073), 2000: (0.0063, 0.0065),
                  2500: (0.0058, 0.0068), 3150: (0.0015, 0.0045), 4000: (0.0012, 0.0037)}
@@ -856,11 +871,11 @@ def fmt(x, digits=3):
 
 
 def interval(v, lo, hi, digits=2):
-    """``v [lo, hi]`` with ≥ for a lower bound."""
+    """``v [lo, hi]``, or ``≥ lo`` for an interval open above only."""
     if not np.isfinite(v):
         return '–'
-    if np.isinf(hi):
-        return f'≥ {fmt(lo if np.isfinite(lo) and lo > 0 else v, digits)}'
+    if np.isinf(hi) and np.isfinite(lo) and lo > 0:
+        return f'≥ {fmt(lo, digits)}'
     return f'{fmt(v, digits)} [{fmt(lo, digits)}, {fmt(hi, digits)}]'
 
 
@@ -985,7 +1000,14 @@ def section_reference_a(files, rows, fig):
            'fitted modes (`eta_fit`). Fits come from the two files that carry a ModalData '
            '("file") or from fitting every counted peak of the \'separate\' and '
            "'under-resolved' bands (\"peaks\", see the method above). Ratio = η/2ζ: median "
-           '(16–84 %).', '']
+           '(16–84 %).', '',
+           '**Only the "file" fits are independent of the estimator.** The "peaks" fits are '
+           "partly circular: the peaks fitted are the estimator's own counted peaks; each "
+           f'window is fp ± {FIT_HALF_WIDTHS:g}·w, w being its correlation half-width; the '
+           'width check rejects a fit whose half-power half-width exceeds half that window; '
+           "and only the bands it calls 'separate' or 'under-resolved' get fits, so a band it "
+           "wrongly reads as 'statistical' cannot appear here as a miss. The two sources are "
+           'given apart first; the tables after them pool both.', '']
     fit_tot = collections.Counter()
     for fr in files:
         for x in fr['lines']:
@@ -1014,7 +1036,22 @@ def section_reference_a(files, rows, fig):
                    f"{', '.join(f'{k} {n}' for k, n in autos.items())} | "
                    f"{', '.join(f'{k} {n}' for k, n in fits.items())} | {pa:.0f} / {pv:.0f} |")
     out.append('')
-    out += ['| group | regime | bands | ratio η/2ζ | within 1.5× | within 2× |',
+    out += ['By fit source ("file": the files\' own fits, independent; "peaks": seeded by the '
+            'estimator, partly circular):', '',
+            '| fit source | groups | regime | bands | ratio η/2ζ | within 1.5× | within 2× |',
+            '|---|---|---|---|---|---|---|']
+    for src in ('file', 'peaks'):
+        for regime in ('separate', 'under-resolved'):
+            sel = [r for r in rows if r['source'] == src and r['regime'] == regime]
+            if not sel:
+                continue
+            groups = collections.Counter(_group(r['label']) for r in sel)
+            rat = [r['ratio'] for r in sel]
+            out.append(f"| {src} | {', '.join(f'{k} {n}' for k, n in groups.items())} | "
+                       f'{regime} | {len(sel)} | {_pct(rat)} | {_share(rat, 1.5)} | '
+                       f'{_share(rat, 2)} |')
+    out += ['', 'Both sources pooled, by group:', '',
+            '| group | regime | bands | ratio η/2ζ | within 1.5× | within 2× |',
             '|---|---|---|---|---|---|']
 
     def group(r):
@@ -1030,19 +1067,22 @@ def section_reference_a(files, rows, fig):
             rat = [r['ratio'] for r in sel]
             out.append(f'| {g} | {regime} | {len(sel)} | {_pct(rat)} | {_share(rat, 1.5)} | '
                        f'{_share(rat, 2)} |')
-    out += ['', 'By the fitted half-power width in bins (2ζ·f_c/Δf), all groups, every regime '
-            'in which η was reported:', '',
-            '| fitted width (bins) | bands | regimes | ratio η/2ζ | within 1.5× |',
-            '|---|---|---|---|---|']
+    out += ['', 'By the fitted half-power width in bins (2ζ·f_c/Δf), all groups, one row per '
+            'regime in which η was reported (the ratio is over that row\'s bands only):', '',
+            '| fitted width (bins) | regime | bands | fit source | ratio η/2ζ | within 1.5× |',
+            '|---|---|---|---|---|---|']
     edges = [0, 1.5, 3, 6, 9, 20, 1e9]
     for a, b in zip(edges[:-1], edges[1:]):
-        sel = [r for r in rows if a <= r['fit_bins'] < b]
-        if not sel:
-            continue
-        reg = collections.Counter(r['regime'] for r in sel)
-        out.append(f"| {a:g}–{'∞' if b > 1e8 else f'{b:g}'} | {len(sel)} | "
-                   f"{', '.join(f'{k} {n}' for k, n in reg.items())} | "
-                   f"{_pct([r['ratio'] for r in sel])} | {_share([r['ratio'] for r in sel], 1.5)} |")
+        inbin = [r for r in rows if a <= r['fit_bins'] < b]
+        for regime in ('under-resolved', 'separate', 'statistical'):
+            sel = [r for r in inbin if r['regime'] == regime]
+            if not sel:
+                continue
+            src = collections.Counter(r['source'] for r in sel)
+            out.append(f"| {a:g}–{'∞' if b > 1e8 else f'{b:g}'} | {regime} | {len(sel)} | "
+                       f"{', '.join(f'{k} {n}' for k, n in src.items())} | "
+                       f"{_pct([r['ratio'] for r in sel])} | "
+                       f"{_share([r['ratio'] for r in sel], 1.5)} |")
     out += ['', "'Statistical' bands get no peak fits (the brief fits 'separate' and "
             "'under-resolved' bands only), so their η is checked against the band decay "
             '(route 5, trusted bands only), which is independent of the correlation width:', '',
@@ -1080,8 +1120,13 @@ def section_reference_b(files, fig):
            "many lines are 'statistical', and the ensemble ratio: the across-line relative "
            'variance at fixed frequency, band-averaged (Re Y for a point FRF, |Y|² for a '
            "transfer FRF, variance over lines with ddof = 1), over the median of the lines' "
-           'along-frequency r. Ergodicity, which the method rests on, predicts a ratio near 1.',
-           '']
+           'along-frequency r. Ergodicity, which the method rests on, predicts a ratio near 1. '
+           '"k ≥" after the lines\' m: k of those lines give m only as a lower bound (one line '
+           'reads a lower bound when its r lies at or below the 84th-percentile curve\'s floor, '
+           'and its m is then the 16th-percentile crossing); a pooled m of at least 3 lines is '
+           "judged against the median curve's floor instead, so a pooled m above the lines' "
+           'bounds does not contradict them.', '']
+    stat_bands = []
     for fr in files:
         if not fr['pooled']:
             continue
@@ -1093,19 +1138,31 @@ def section_reference_b(files, fig):
         out += [f"### {fr['label']} ({n} lines, {P.kind})", '',
                 f"Pooled regimes: {regime_counts(P)}.{note}", '',
                 '| band (Hz) | pooled regime | pooled m | lines m, median (16–84 %) | lines st | '
-                'pooled η | ratio across/along |', '|---|---|---|---|---|---|---|']
+                'pooled η | lines η, median | ratio across/along |', '|---|---|---|---|---|---|---|---|']
         for k in range(res.fc.size):
             if P.regime[k] in ('empty',) and not np.isfinite(ens['across'][k]):
                 continue
             lm = np.array([L.m[k] for L in res.lines])
+            lb = sum(bool(L.m_lower_bound[k]) for L in res.lines if np.isfinite(L.m[k]))
             lm = lm[np.isfinite(lm)]
             lms = (f'{np.median(lm):.2g} ({np.percentile(lm, 16):.2g}–{np.percentile(lm, 84):.2g})'
-                   if lm.size else '–')
+                   + (f', {lb} ≥' if lb else '') if lm.size else '–')
             st = sum(L.regime[k] == 'statistical' for L in res.lines)
             with np.errstate(divide='ignore', invalid='ignore'):
                 ratio = ens['across'][k] / ens['along'][k]
+            if P.regime[k] == 'statistical':
+                stat_bands.append((fr['label'], res.fc[k], ratio, P.m[k], bool(P.m_lower_bound[k])))
+            le = np.array([L.eta[k] for L in res.lines])
+            le = le[np.isfinite(le)]
             out.append(f'| {res.fc[k]:.0f} | {P.regime[k]} | {interval(P.m[k], P.m_lo[k], P.m_hi[k])} '
-                       f'| {lms} | {st}/{n} | {fmt(P.eta[k], 2)} | {fmt(ratio, 2)} |')
+                       f'| {lms} | {st}/{n} | {fmt(P.eta[k], 2)} | '
+                       f"{fmt(float(np.median(le)), 2) if le.size else '–'} | {fmt(ratio, 2)} |")
+        out.append('')
+    if stat_bands:
+        out += ["Every pooled 'statistical' band, with its ensemble ratio and pooled m:", '',
+                '| ensemble | band (Hz) | pooled m | ratio across/along |', '|---|---|---|---|']
+        for label, fc, ratio, m, lb in stat_bands:
+            out.append(f"| {label} | {fc:.0f} | {'≥ ' if lb else ''}{fmt(m, 2)} | {fmt(ratio, 2)} |")
         out.append('')
     out += [f'![ensemble ratio]({fig})', '']
     return out
@@ -1180,26 +1237,49 @@ def section_beam(fr, fig):
             '', '| band (Hz) | ' + ' | '.join(x['name'] for x in fr['lines']) + ' |',
             '|---|' + '---|' * len(fr['lines'])]
     res0 = fr['lines'][0]['res']
+    sep = []                                   # (line, fc, estimator 1/n, listed spacing)
     for k in range(res0.fc.size):
         cells = []
         for x in fr['lines']:
             L, res = x['res'].lines[0], x['res']
             fns = modes.get(x['name'], np.array([]))
             inside = fns[(fns >= res.f_lo[k]) & (fns < res.f_hi[k])]
-            sp = '–'
+            sp, spv = '–', float('nan')
             if fns.size >= 2:
                 mids = np.sqrt(fns[1:] * fns[:-1])
                 gaps = np.diff(fns)[(mids >= res.f_lo[k]) & (mids < res.f_hi[k])]
-                sp = f'{np.mean(gaps):.3g}' if gaps.size else '–'
+                if gaps.size:
+                    spv = float(np.mean(gaps))
+                    sp = f'{spv:.3g}'
             with np.errstate(divide='ignore', invalid='ignore'):
                 cells.append(f"{L.regime[k][:3]}: {fmt(L.peak_count[k], 3)} / {inside.size} / "
                              f"{sp} / {fmt(1 / L.n[k], 3)}")
+                if L.regime[k] == 'separate' and np.isfinite(L.n[k]) and L.n[k] > 0:
+                    sep.append((x['name'], float(res.fc[k]), float(1 / L.n[k]), spv,
+                                float(L.peak_count[k]), float(res.f_hi[k] - res.f_lo[k])))
         out.append(f'| {res0.fc[k]:.0f} | ' + ' | '.join(cells) + ' |')
     if law:
         out += ['', f"A power law fitted to the {law['n']} consecutive spacings of the listed "
                 f"modes (all lines): spacing ∝ f^{law['c']:.2f} (rms scatter {law['scatter']:.2f} "
                 'in ln spacing). A uniform Euler–Bernoulli beam in bending has spacing ∝ f^0.5 '
-                '(n ∝ f^-0.5).']
+                '(n ∝ f^-0.5). This is the reference\'s trend, not the estimator\'s.']
+    if sep:
+        out += ['', "The estimator's own 1/n in its 'separate' bands, against the listed "
+                'spacing in the same band:', '',
+                '| line | band (Hz) | counted peaks | band width B (Hz) | B / peaks (Hz) | '
+                'estimator 1/n (Hz) | listed spacing (Hz) | ratio 1/n / listed |',
+                '|---|---|---|---|---|---|---|---|']
+        for name, fc, inv_n, spv, cnt, B in sep:
+            out.append(f'| {name} | {fc:.0f} | {fmt(cnt)} | {B:.0f} | {fmt(B / cnt, 3)} | '
+                       f'{inv_n:.3g} | {fmt(spv, 3)} | '
+                       f'{fmt(inv_n / spv if np.isfinite(spv) else float("nan"), 2)} |')
+        fcs = np.array([s[1] for s in sep])
+        invs = np.array([s[2] for s in sep])
+        if np.unique(fcs).size >= 3:
+            c = np.polyfit(np.log(fcs), np.log(invs), 1)[0]
+            out += ['', f"A power law fitted to the estimator's {len(sep)} 'separate' line-bands: "
+                    f'1/n ∝ f^{c:.2f} over {fcs.min():.0f}–{fcs.max():.0f} Hz, against '
+                    f"f^{law['c']:.2f} for the listed modes." if law else '']
     out += ['', f'![beam spacing]({fig})', '']
     return out
 
@@ -1262,8 +1342,10 @@ def _verdict(ours, ref, factor=2.0):
 def section_wl(files):
     """The comparison with Woodhouse & Langley (2012), values read by hand from its figures."""
     out = ['### Against Woodhouse & Langley (2012)', '',
-           'Values read by hand from the paper\'s figures at third-octave centres (`WL_*` in the '
-           'script), so each carries a reading error of perhaps 10–20 %. The paper has no '
+           'Values read from the paper\'s figures at third-octave centres (`WL_*` in the '
+           'script): Fig 6 (500–3150 Hz) and Fig 17b off the figures\' pixels, on axes calibrated '
+           'from the tick marks; Fig 6 at 4000 Hz, Figs 5, 7, 8, 13c and 16c by eye, with a '
+           'reading error of perhaps 10–20 %. The paper has no '
            'cellos, keyboard instruments, banjo heads or rulers: those lines are plausibility '
            'checks only (figure above). The unnamed calibrated admittance has a bridge hill '
            '(Re⟨Y⟩ rising to ~0.07 (m/s)/N at 1.6–2.5 kHz and falling above), the violin '
@@ -1275,10 +1357,12 @@ def section_wl(files):
     if adm is not None:
         res, L = adm['lines'][0]['res'], adm['lines'][0]['res'].lines[0]
         out += ['**Unnamed admittance against the violins** (m: Fig 6 test violin, Eq 19; '
-                'range: Fig 17b six violins; spacing: Fig 7; mass: Fig 8; Re⟨Y⟩: Fig 5):', '',
-                '| band (Hz) | regime | m [16–84 %] | Fig 6 | ×2? | in [16–84 %]? | Fig 17b | 1/n (Hz) '
-                '| Fig 7 | ×2? | M (kg) | Fig 8 | ×2? | Re⟨Y⟩ | Fig 5 | ×2? |',
-                '|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|']
+                'range: Fig 17b six violins; spacing: Fig 7; mass: Fig 8; Re⟨Y⟩: Fig 5). "×2?" '
+                'judges our point value; "in?" asks whether the paper\'s value lies inside our '
+                '16–84 % interval (≥ / ≤: an interval open at one end):', '',
+                '| band (Hz) | regime | m [16–84 %] | Fig 6 | ×2? | in? | Fig 17b | 1/n [16–84 %] (Hz) '
+                '| Fig 7 | ×2? | in? | M (kg) | Fig 8 | ×2? | Re⟨Y⟩ | Fig 5 | ×2? |',
+                '|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|']
         tally = collections.Counter()
         for k, fc in enumerate(res.fc):
             nom = min(WL_VIOLIN, key=lambda f: abs(math.log(f / fc)))
@@ -1287,24 +1371,33 @@ def section_wl(files):
             m6, sp7, m8, rng = WL_VIOLIN[nom]
             with np.errstate(divide='ignore', invalid='ignore'):
                 sp = 1 / L.n[k]
+                sp_lo, sp_hi = 1 / L.n_hi[k], 1 / L.n_lo[k]
+                sp_txt = interval(sp, sp_lo, sp_hi)
+                if np.isfinite(L.n[k]) and np.isinf(L.n_hi[k]):
+                    sp_txt = f'≤ {fmt(sp_hi, 2)}'
             rey = _interp_log(WL_VIOLIN_REY, fc)
             v = [_verdict(L.m[k], m6), _verdict(sp, sp7), _verdict(L.M[k], m8),
                  _verdict(L.Y_dir[k].real, rey)]
             cover = ('–' if not np.isfinite(L.m_lo[k]) else
                      'yes' if L.m_lo[k] <= m6 <= L.m_hi[k] else 'no')
-            v.append(cover)
-            for name, x in zip(('m', 'spacing', 'mass', 'Re<Y>', 'm in interval'), v):
+            sp_cover = ('–' if np.isnan(sp_lo) or np.isnan(sp_hi) else
+                        'yes' if sp_lo <= sp7 <= sp_hi else 'no')
+            v += [cover, sp_cover]
+            for name, x in zip(('m', 'spacing', 'mass', 'Re<Y>', 'm in interval',
+                                'spacing in interval'), v):
                 if x != '–':
                     tally[(name, x)] += 1
             out.append(f'| {nom} | {L.regime[k]} | {interval(L.m[k], L.m_lo[k], L.m_hi[k])} | '
-                       f'{m6:g} | {v[0]} | {cover} | {rng[0]:g}–{rng[1]:g} | {fmt(sp, 2)} | {sp7:g} | '
-                       f'{v[1]} | {fmt(L.M[k], 2)} | {m8:g} | {v[2]} | {fmt(L.Y_dir[k].real, 2)} | '
-                       f"{fmt(rey, 2) if rey else '–'} | {v[3]} |")
-        out += ['', 'Within a factor of 2: ' + '; '.join(
-            f"{q} {tally[(q, 'yes')]}/{tally[(q, 'yes')] + tally[(q, 'no')]}"
-            for q in ('m', 'spacing', 'mass', 'Re<Y>')) + '. Fig 6 inside our m interval: '
-            f"{tally[('m in interval', 'yes')]}/"
-            f"{tally[('m in interval', 'yes')] + tally[('m in interval', 'no')]}.", '']
+                       f'{m6:g} | {v[0]} | {cover} | {rng[0]:g}–{rng[1]:g} | {sp_txt} | {sp7:g} | '
+                       f'{v[1]} | {sp_cover} | {fmt(L.M[k], 2)} | {m8:g} | {v[2]} | '
+                       f"{fmt(L.Y_dir[k].real, 2)} | {fmt(rey, 2) if rey else '–'} | {v[3]} |")
+
+        def share(q):
+            return f"{tally[(q, 'yes')]}/{tally[(q, 'yes')] + tally[(q, 'no')]}"
+        out += ['', 'Within a factor of 2 (point values): ' + '; '.join(
+            f'{q} {share(q)}' for q in ('m', 'spacing', 'mass', 'Re<Y>')) + '. The paper\'s value '
+            f"inside our interval: m {share('m in interval')}; spacing "
+            f"{share('spacing in interval')}.", '']
     gtr = next((fr for fr in files if fr['label'] == 'guitar'), None)
     if gtr is not None:
         res, L = gtr['lines'][0]['res'], gtr['lines'][0]['res'].lines[0]
@@ -1371,13 +1464,110 @@ def section_instruments(files, fig):
                            f'{interval(L.m[k], L.m_lo[k], L.m_hi[k])} | {sp} | '
                            f'{interval(L.M[k], L.M_lo[k], L.M_hi[k])} | {fmt(L.Y_dir[k].real, 2)} |')
             out.append('')
+
+    def open_below(selected):
+        n_st = n_open = 0
+        for fr in files:
+            if not selected(fr['label']):
+                continue
+            for x in fr['lines']:
+                L = x['res'].lines[0]
+                if L.kind != 'point':
+                    continue
+                st = np.array([r == 'statistical' for r in L.regime])
+                n_st += int(st.sum())
+                n_open += int(np.sum(st & (L.m_lo == 0)))
+        return f'{n_open}/{n_st}'
+    out += ["'Statistical' bands whose m interval is open below the tables' grid (m_lo = 0, "
+            'shown as 0): '
+            f"instrument and ruler point lines {open_below(lambda s: any(w in s for w in INSTRUMENTS) or 'ruler' in s)}; "
+            f'every point line of every file {open_below(lambda s: True)}.', '']
     out += section_wl(files)
     out += [f'![instruments]({fig})', '']
     return out
 
 
-def section_fractions(files, rows, fig):
-    """Threshold tuning: the point fraction over all lines."""
+KIND_BAND = (500.0, 8000.0)
+"""The narrower range the kind is also judged over, inside each line's analysis range."""
+
+KIND_RUNS = (('auto', 'analysis'), ('acc', 'analysis'), ('vel', 'analysis'),
+             ('auto', 'band'), ('acc', 'band'), ('vel', 'band'))
+
+
+def kind_variants(files):
+    """The point fraction of every line whose kind the file name states, type forced.
+
+    Each such line is estimated again (no band decay, no fit, its time record
+    as before) with ``measurement_type`` 'auto', 'acc' and 'vel', over its
+    analysis range and over ``KIND_BAND`` clipped to it. 'dsp' is not run:
+    its ``Re Y`` is ``-omega**2`` times that of 'acc', which mirrors the
+    fraction about one half, and the kind vote is symmetric about one half.
+    Returns one dict per line: label, name, the kind by name, the fit type,
+    and per ``KIND_RUNS`` entry ``(kind_fraction, type used, kind)``.
+    """
+    out = []
+    for fr in files:
+        for x in fr['lines']:
+            by_name = expected_kind(fr['label'], x['name'], len(fr['lines']))
+            if by_name == 'not stated':
+                continue
+            lo, hi = x['range']
+            ranges = {'analysis': (lo, hi), 'band': (max(lo, KIND_BAND[0]), min(hi, KIND_BAND[1]))}
+            row = {'label': fr['label'], 'name': x['name'], 'by_name': by_name,
+                   'fit_type': x['fit_info'][0] if x['fit_info'] else ''}
+            for mt, rng in KIND_RUNS:
+                with warnings.catch_warnings():
+                    warnings.simplefilter('ignore')
+                    res = ov.estimate_overlap(x['tf'], x['ch'], measurement_type=mt,
+                                              frf_kind='auto', bands='third-octave',
+                                              f_range=ranges[rng], time_data=x['td'])
+                L = res.lines[0]
+                row[(mt, rng)] = (float(L.kind_fraction), L.measurement_type, L.kind)
+            out.append(row)
+    return out
+
+
+def section_kind_variants(rows):
+    """The point fraction of the lines named point or transfer, by forced type and range."""
+    head = {'analysis': 'analysis range', 'band': f'{KIND_BAND[0] / 1000:g}–{KIND_BAND[1] / 1000:g} kHz'}
+    out = ['### The kind with the type forced', '',
+           'The lines whose file name states the kind, estimated again with the measured-as type '
+           f"'auto', 'acc' and 'vel', over the analysis range and over {head['band']} (clipped to "
+           'the analysis range). Each cell: the range of the point fraction over the file\'s '
+           'lines, then how many lines the estimator classed point (a fraction ≥ '
+           f"{ov.POINT_FRACTION} or ≤ {1 - ov.POINT_FRACTION:.1f}); for 'auto' also the type it "
+           'resolved to. "Fit type": the type the peak fits support (Reference A).', '',
+           '| label | by name | lines | fit type | ' + ' | '.join(
+               f'{mt}, {head[rng]}' for mt, rng in KIND_RUNS) + ' |',
+           '|---|---|---|---|' + '---|' * len(KIND_RUNS)]
+    for label in dict.fromkeys(r['label'] for r in rows):
+        sel = [r for r in rows if r['label'] == label]
+        fits = collections.Counter(r['fit_type'] or 'none' for r in sel)
+        cells = []
+        for key in KIND_RUNS:
+            fr_ = np.array([r[key][0] for r in sel])
+            npt = sum(r[key][2] == 'point' for r in sel)
+            cell = f'{fr_.min():.2f}–{fr_.max():.2f}, point {npt}/{len(sel)}'
+            if key[0] == 'auto':
+                types = collections.Counter(r[key][1] for r in sel)
+                cell += ' (' + ', '.join(f'{k} {n}' for k, n in types.items()) + ')'
+            cells.append(cell)
+        out.append(f"| {label} | {sel[0]['by_name'].split()[0]} | {len(sel)} | "
+                   f"{', '.join(f'{k} {n}' for k, n in fits.items())} | " + ' | '.join(cells) + ' |')
+    for by_name in ('point by name', 'transfer by name'):
+        sel = [r for r in rows if r['by_name'] == by_name]
+        if not sel:
+            continue
+        right = 'point' if by_name.startswith('point') else 'transfer'
+        out += ['', f'{by_name.capitalize()} ({len(sel)} lines), classed {right}: ' + '; '.join(
+            f'{mt}, {head[rng]} {sum(r[(mt, rng)][2] == right for r in sel)}/{len(sel)}'
+            for mt, rng in KIND_RUNS) + '.']
+    out.append('')
+    return out
+
+
+def section_fractions(files, rows, fig, variants):
+    """Threshold tuning: the point fraction over all lines, and with the type forced."""
     out = ['## Threshold tuning', '',
            f'`POINT_FRACTION` = {ov.POINT_FRACTION}. The fraction of bins with Re Y > 0 over the '
            "analysis range, for the type 'auto' resolved to, every line; \"by name\" is what the "
@@ -1393,7 +1583,9 @@ def section_fractions(files, rows, fig):
         f'Peak prominence (unchanged): `PEAK_PROMINENCE` = {PEAK_PROMINENCE} of the local rms '
         f'√P (−30 dB), and a width at half prominence of at least '
         f'max(1, {PEAK_MIN_WIDTH_FRACTION}·hw_bins) bins; with a time record also 3× the '
-        "noise floor's rms |Y|.", '', f'![point fractions]({fig})', '']
+        "noise floor's rms |Y|.", '']
+    out += section_kind_variants(variants)
+    out += [f'![point fractions]({fig})', '']
     return out
 
 
@@ -1434,7 +1626,7 @@ def section_timings(rows):
     return out
 
 
-HAND = ('summary', 'synthetic', 'wrong-model', 'findings')
+HAND = ('summary', 'synthetic', 'reference-b', 'wrong-model', 'findings')
 
 
 def hand_sections(path):
@@ -1484,6 +1676,8 @@ def main(argv=None):
         files.append(fr)
         print(f"  {label}: {len(fr['lines'])} lines in {fr['seconds']:.1f} s", flush=True)
     t_run = time.perf_counter() - t_all
+    variants = kind_variants(files)
+    print(f'  kind variants: {len(variants)} lines', flush=True)
     times = timings(files_found)
 
     for fr in files:
@@ -1546,11 +1740,12 @@ def main(argv=None):
     out += hand('synthetic', kept, '(quoted by hand)')
     out += section_reference_a(files, a_rows, f'{rel}/overlap-reference-a.png')
     out += section_reference_b(files, f'{rel}/overlap-ensemble.png')
+    out += hand('reference-b', kept, '(notes written by hand)')
     if beam is not None:
         out += section_beam(beam, f'{rel}/overlap-beam-spacing.png')
     out += section_brake(files)
     out += section_instruments(files, f'{rel}/overlap-instruments.png')
-    out += section_fractions(files, frac_rows, f'{rel}/overlap-point-fractions.png')
+    out += section_fractions(files, frac_rows, f'{rel}/overlap-point-fractions.png', variants)
     out += section_alpha(files)
     out += ['## Wrong-model bias (Task 11)', '']
     out += hand('wrong-model', kept, '(quoted by hand)')

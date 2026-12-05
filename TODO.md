@@ -737,8 +737,8 @@ could do much better.
      counts as resolved. A resolution axis would let it judge the true
      width.
   5. A mode-shape axis (e.g. sin·sin, α = 9/4). Needed, not conditional:
-     with sin·sin shapes (α = 2.25) read as Gaussian, m reads 15–23 % high
-     at m = 10 over 200 seeds.
+     with sin·sin shapes (α = 2.25) read as Gaussian, m reads high at
+     m = 10: 15 % over 30 seeds, 23 % over 200 seeds.
   6. Keep the raw per-trial statistics as well as the three quantiles, so
      the tables can later be re-derived, smoothed in m or bootstrapped
      without rerunning.
