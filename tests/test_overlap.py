@@ -32,7 +32,7 @@ def test_every_band_has_regime_and_reason_on_a_coarse_frf():          # Review F
     line = ov.estimate_overlap(_tf(f, Y), measurement_type='vel').lines[0]
     assert len(line.regime) > 0
     assert all(g in ov.REGIMES for g in line.regime)
-    assert all(line.reason[i] for i, g in enumerate(line.regime) if g != 'statistical')
+    assert all(line.reason)                                            # 'statistical' too
 
 def test_nonfinite_bins_dropped_and_nonuniform_axis_refused():        # Review Focus 1
     f, Y = ov.synthetic_frf(0.1, 0.01, (500, 8000), 0.5, rng=np.random.default_rng(4))
@@ -530,3 +530,41 @@ def test_constant_fill_is_dropped_before_the_kind_vote():               # R59
     lost = [k for k in above if res.f_lo[k] >= 5000]          # every bin is fill
     assert lost and all(line.regime[k] == 'empty' and line.n_bins[k] == 0 for k in lost)
     assert ov.CONSTANT_RUN_BINS == 100
+
+
+def test_statistical_bands_say_where_m_comes_from():                    # report finding 9
+    lower = 0
+    for kind, stat in (('point', 'm from the variance of Re Y'),
+                       ('transfer', 'm from the variance of |Y|^2')):
+        res = ov.estimate_overlap(_lines(1, kind=kind), measurement_type='vel', frf_kind=kind)
+        line = res.lines[0]
+        ok = [k for k, g in enumerate(line.regime) if g == 'statistical']
+        assert ok and all(line.reason[k].startswith(stat) for k in ok)
+        for k in ok:
+            assert ('lower bound' in line.reason[k]) == bool(line.m_lower_bound[k])
+            lower += bool(line.m_lower_bound[k])
+    assert lower                                    # the transfer line's top bands
+    pool = ov.estimate_overlap(_lines(3), measurement_type='vel', pooled=True).pooled
+    ok = [k for k, g in enumerate(pool.regime) if g == 'statistical']
+    assert ok and all(pool.reason[k].startswith('3 of 3 lines are statistical; m from the median')
+                      for k in ok)
+
+def test_statistical_band_near_the_resolution_limit_is_flagged():      # R56
+    # m = 3, R = 30 at 6 bins per half-power width: the bands that pass the raw gate are
+    # those whose raw width read high, and eta reads high there; the values are kept
+    seen = 0
+    for seed in range(8):
+        res, eta, df = _band_3150(3, 30, 6, seed)
+        line = res.lines[0]
+        if line.regime[0] != 'statistical':
+            continue
+        assert np.isfinite(line.m[0]) and np.isfinite(line.eta[0])
+        caution = 'near the resolution limit' in line.reason[0]
+        assert caution == (line.hw_bins[0] < ov.HW_GEN)            # the rule: raw width < 6 bins
+        if caution:
+            seen += 1
+            assert line.reason[0].endswith('the loss factor may read high')
+    assert seen
+    res, eta, df = _band_3150(3, 30, 12, 0)          # 12 bins: no caution
+    assert res.lines[0].regime[0] == 'statistical' and res.lines[0].hw_bins[0] >= 6
+    assert 'resolution' not in res.lines[0].reason[0]

@@ -80,8 +80,8 @@ from scipy.signal import detrend
 
 from . import acoustics
 from .analysis import DECAY_TAIL_FRACTION, calculate_damping_by_band
-from ._overlap_calib import (BAND_RATIOS, MInversion, _float_array, _interp_last, _solve, _table,
-                             alpha_scale, eta_bias, invert_m, load_tables)
+from ._overlap_calib import (BAND_RATIOS, HW_GEN, MInversion, _float_array, _interp_last, _solve,
+                             _table, alpha_scale, eta_bias, invert_m, load_tables)
 from ._overlap_sim import SPACINGS, synthetic_frf
 from .datastructure import TimeData
 from .options import MySettings
@@ -189,7 +189,7 @@ class LineResult:
         measurement_type: what the FRF measures, 'acc', 'vel' or 'dsp', as used.
         suggested_type: the measured-as type a point FRF's signs suggest, or None.
         regime: one of ``REGIMES`` per band.
-        reason: why the band has its regime, or a note ('' when there is nothing to say).
+        reason: why the band has its regime, with any notes and cautions; for a 'statistical' band, which statistic set ``m`` (``estimate_overlap`` lists them).
         n_bins: bins used in the band's statistics.
         hw_bins: raw correlation half-width ``w`` in bins (the 'under-resolved' gate judges it).
         eta: loss factor, table-corrected (raw ``w/f_c`` when 'under-resolved').
@@ -720,14 +720,18 @@ def _fill_alpha(line, fit):
 
 
 def _settle(line, k, fit, s, count, fc, B, kind, spacing, bands, alpha, tables, *,
-            lines=1, statistical=True, note=''):
+            lines=1, statistical=True, note='', pooled=False):
     """Rule 6 of ``estimate_overlap`` for a band whose loss factor ``fit`` holds.
 
     Fills the variance route's values, the regime ('statistical', 'separate'
     or 'empty'), the headline values, and route 3 for a point FRF. ``count``
     peaks were counted over ``lines`` bands of width ``B`` (the pooled
     lines' bands together); ``statistical`` False keeps the band from
-    'statistical'; ``note`` leads the reason.
+    'statistical'; ``note`` leads the reason; ``pooled`` True says the
+    statistic is the median over the lines. A 'statistical' band's reason
+    says which statistic set ``m`` and whether it is a lower bound, and
+    cautions that the loss factor may read high when the raw half-width
+    ``line.hw_bins[k]`` is under ``HW_GEN`` bins.
     """
     R_min, R_max = tables['R_grid'][0], tables['R_grid'][-1]
     eta, inv, R = fit.eta, fit.inv, fit.R
@@ -759,6 +763,15 @@ def _settle(line, k, fit, s, count, fc, B, kind, spacing, bands, alpha, tables, 
     notes = [] if fit.settled else ['did not settle (no bracketed root; the last iterate is used)']
     if not why and statistical:
         line.regime[k] = 'statistical'
+        what = 'Re Y' if kind == 'point' else '|Y|^2'
+        how = (f'm from the median over the lines of the variance of {what}' if pooled
+               else f'm from the variance of {what}')
+        if inv.lower_bound:
+            how += ', a lower bound (the statistic reaches the flat part of the calibration curve)'
+        notes.insert(0, how)
+        if line.hw_bins[k] < HW_GEN:     # passed the raw gate on a width that read high
+            notes.append(f'near the resolution limit (raw half-width {line.hw_bins[k]:.1f} bins '
+                         f'< {HW_GEN:g}): the loss factor may read high')
         line.m[k], line.m_lo[k], line.m_hi[k] = inv.m, fit.m_lo, fit.m_hi
         line.m_lower_bound[k] = inv.lower_bound
         line.n[k] = inv.m / (eta * fc)
@@ -1101,7 +1114,8 @@ def _pool(lines, line_stats, fc, f_lo, f_hi, spacing, bands, alpha, tables):
                     fit = _pooled_fit(fit, lo, hi, float(tables['m_grid'][-1]))
             lower_bound[k] = bool(fit.informative and fit.inv.lower_bound)
             _settle(pool, k, fit, st.s, count, c, B, kind, spacing, bands, alpha, tables,
-                    lines=len(counted), statistical=regime == 'statistical', note=note)
+                    lines=len(counted), statistical=regime == 'statistical', note=note,
+                    pooled=True)
         elif regime in ('statistical', 'separate'):
             pool.regime[k] = 'empty'
             pool.reason[k] = f'{note}; no measurable correlation width in the mean over the lines'
@@ -1204,6 +1218,19 @@ def estimate_overlap(tf_data, channel=0, *, measurement_type='acc', frf_kind='au
     a lower bound, ``n_hi`` and ``m_hi`` are inf and ``m_lower_bound`` is
     set. An 'empty' or 'noise' band has no headline values.
 
+    Every band has a reason. A 'statistical' band's says which statistic
+    set ``m`` ("m from the variance of Re Y" for a point FRF, "of |Y|^2"
+    for a transfer FRF) and, when ``m`` is a lower bound, that it is one.
+    When its raw half-width ``hw_bins`` is under ``HW_GEN`` (6) bins, the
+    resolution the calibration tables were made at, the band keeps its
+    values and the reason adds that it is near the resolution limit and the
+    loss factor may read high: such a band passed the raw gate of rule 5
+    because its raw width read high, and the table correction multiplies it
+    (on synthetic point FRFs at m = 3, R = 30 and 6 bins per half-power
+    width, the 'statistical' bands read ``eta`` 1.5 times the truth). A
+    band whose raw width read higher still, at or above ``HW_GEN`` bins,
+    is not flagged: it cannot be told from a resolved band.
+
     Route 3 runs on the 'statistical' bands of a point FRF: ``m_reim`` reads
     the Re+Im statistic ``s`` off its own table columns at the same three
     ``R`` values as the variance route, with the same interval rule (none
@@ -1237,7 +1264,8 @@ def estimate_overlap(tf_data, channel=0, *, measurement_type='acc', frf_kind='au
     - the regime is the lines' most common one, ties broken in ``REGIMES``
       order, and the reason starts "k of N lines are <regime>" (then, for
       an 'empty', 'noise' or 'under-resolved' band, those lines' commonest
-      reason). A pooled
+      reason, and for a 'statistical' one "m from the median over the
+      lines of the variance of ..."). A pooled
       'statistical' or 'separate' band solves rule 6 on the pooled
       statistics: ``eta`` is the fixed point with the pooled ``w``, and
       ``m`` the inversion of the median ``r`` at ``R(eta)``. A pooled ``m``

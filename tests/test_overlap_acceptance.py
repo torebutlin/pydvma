@@ -14,7 +14,11 @@ R = 10 runs at 12 bins per half-power width because the 'under-resolved'
 gate judges the raw correlation half-width, which at R = 10 reads about a
 third of the true one: at 6 bins it reads about 2 and the band is flagged.
 One limit case (point, m = 3, R = 10, 6 bins per width) checks that it is
-'under-resolved' in most seeds.
+'under-resolved' in most seeds. Another (point, m = 3, R = 30, 6 bins per
+width) checks the caution on 'statistical' bands near the resolution limit:
+there only the bands whose raw width read high pass the raw gate, and the
+table correction then reads the loss factor high, so every 'statistical'
+seed should say so in its reason.
 
 Criteria, pooling the band over the seeds:
 
@@ -96,6 +100,8 @@ class Summary:
     covered: np.ndarray       # per statistical seed: the m interval holds the truth
     agree: np.ndarray         # per statistical seed: m_reim's and m_var's intervals overlap
     m_ratio: np.ndarray       # per statistical seed: m/m_true
+    cautioned: np.ndarray     # per statistical seed: the reason says it is near the resolution limit
+    hw_bins: np.ndarray       # per statistical seed: the raw correlation half-width in bins
 
 
 def _tf(f, Y):
@@ -113,7 +119,7 @@ def _run(case):
     eta = (F_HI - F_LO) / (case.R * F_NOM)
     n = case.m / (eta * F_NOM)
     df = eta * F_NOM / case.bins
-    regime, eta_ratio, covered, agree, m_ratio = [], [], [], [], []
+    regime, eta_ratio, covered, agree, m_ratio, cautioned, hw = [], [], [], [], [], [], []
     for seed in range(S):
         f, Y = ov.synthetic_frf(n, eta, F_RANGE, df, spacing=case.spacing, shapes=case.shapes,
                                 kind=case.kind, rng=np.random.default_rng(seed))
@@ -134,8 +140,11 @@ def _run(case):
                           and max(line.m_var_lo[k], line.m_reim_lo[k])
                           <= min(line.m_var_hi[k], line.m_reim_hi[k])))
         m_ratio.append(line.m[k] / m_true)
+        cautioned.append('near the resolution limit' in line.reason[k])
+        hw.append(line.hw_bins[k])
     s = Summary(dict(Counter(regime)), np.array(eta_ratio), np.array(regime) == 'statistical',
-                np.array(covered, dtype=bool), np.array(agree, dtype=bool), np.array(m_ratio))
+                np.array(covered, dtype=bool), np.array(agree, dtype=bool), np.array(m_ratio),
+                np.array(cautioned, dtype=bool), np.array(hw))
     finite = s.eta_ratio[np.isfinite(s.eta_ratio)]
     n_st = int(s.statistical.sum())
     agree = f'{int(s.agree.sum())}/{n_st}' if case.kind == 'point' else 'n/a (transfer)'
@@ -157,6 +166,7 @@ SIN = [Case(m, 100, 'point', shapes='sin', alpha=2.25) for m in (1, 3, 10)]
 TRANSFER = [Case(m, R, 'transfer', bins=_bins(R)) for R in (10, 100) for m in (0.3, 1, 3)]
 CASES = POINT + SIN + TRANSFER
 LIMIT = Case(3, 10, 'point', bins=6)    # the raw width reads about 2 bins: 'under-resolved'
+NEAR_LIMIT = Case(3, 30, 'point', bins=6)   # passes the raw gate where the raw width read high
 WRONG = [Case(m, 100, 'point', spacing='random', read='wl') for m in (1, 3, 10)]
 WRONG += [Case(3, 100, 'transfer', spacing='random', read='wl')]
 
@@ -266,6 +276,38 @@ def test_r10_at_six_bins_per_width_is_under_resolved():
     s = _run(LIMIT)
     n = s.regimes.get('under-resolved', 0)
     assert n > S / 2, f"'under-resolved' in {n}/{S} seeds: {s.regimes}"
+
+
+NEAR_LIMIT_ESCAPE = ("13/14 'statistical' seeds carry the caution; seed 5 does not: its raw "
+                     "half-width reads 6.11 bins, not under HW_GEN = 6, with eta/eta_true 3.06. "
+                     "A raw width that fluctuates that high cannot be told from a resolved "
+                     "band's (at 12 bins per width the raw width reads 4.3-12.2), so no rule "
+                     "on the raw width catches it (R56)")
+
+
+@pytest.mark.xfail(strict=False, reason=NEAR_LIMIT_ESCAPE)
+def test_statistical_seeds_near_the_resolution_limit_carry_the_caution():
+    """m = 3, R = 30 at 6 bins per half-power width: the 'statistical' seeds passed
+    the raw gate on a raw width that read high, and their eta reads high (median
+    printed); each one's reason should say it is near the resolution limit (R56)."""
+    s = _run(NEAR_LIMIT)
+    n = int(s.statistical.sum())
+    eta = s.eta_ratio[s.statistical]
+    print(f'[{NEAR_LIMIT.id}] near the resolution limit: median eta/eta_true {_median(eta):.3f} '
+          f"over {n} 'statistical' seeds; caution on {int(s.cautioned.sum())}/{n}; raw "
+          f'half-widths {np.round(np.sort(s.hw_bins), 2).tolist()} bins')
+    assert n, f"no 'statistical' seed: {s.regimes}"
+    assert s.cautioned.all(), (f"caution on {int(s.cautioned.sum())}/{n} 'statistical' seeds; "
+                               f'raw half-widths without it: {s.hw_bins[~s.cautioned]} bins')
+
+
+def test_near_limit_caution_follows_the_raw_width():
+    """The rule behind the caution (R56): a 'statistical' band carries it exactly when
+    its raw half-width is under HW_GEN bins, the resolution the tables were made at."""
+    s = _run(NEAR_LIMIT)
+    assert s.statistical.any(), f"no 'statistical' seed: {s.regimes}"
+    assert s.cautioned.any()
+    assert np.array_equal(s.cautioned, s.hw_bins < ov.HW_GEN)
 
 
 @pytest.mark.parametrize('case', WRONG, ids=[c.id for c in WRONG])
