@@ -34,12 +34,10 @@ headline values come from:
   the variance route; ``n`` from the peak count (from the fitted count when
   there are fewer than ``MIN_PEAKS`` peaks and fitted modes) and
   ``m = n*eta*f``.
-- ``'under-resolved'``: the corrected half-width ``eta*f_c`` is under
+- ``'under-resolved'``: the raw correlation half-width ``w`` is under
   ``UNDER_RESOLVED_BINS`` bins; ``eta`` is the raw ``w/f_c`` and ``n`` comes
   from the peak count (or the fitted count, as for 'separate'). The gate
-  judges the corrected width because the raw one under-reads the resolution
-  (the tables give ``w_est/w_true`` of about 0.35 at R of about 10), while
-  the tables cover only resolved true widths.
+  judges the raw width (see ``UNDER_RESOLVED_BINS`` for why).
 - ``'empty'``: too few bins, no measurable correlation width, or too few
   peaks; no headline values.
 - ``'noise'``: the band is at the noise floor; no headline values.
@@ -95,10 +93,14 @@ MIN_BAND_BINS = 32
 """Fewest finite bins a band needs; below it the band is 'empty'."""
 
 UNDER_RESOLVED_BINS = 3.0
-"""Fewest frequency bins in the corrected half-width ``eta*f_c`` (``eta`` the
-table-corrected loss factor) before a band is 'under-resolved'; the raw
-half-width ``w`` when no corrected ``eta`` can be found. Also sets the
-default lower frequency limit."""
+"""Fewest frequency bins in the RAW correlation half-width ``w`` before a band
+is 'under-resolved'. Also sets the default lower frequency limit.
+
+At small R (half-power widths per band) the raw width under-reads the true
+one (``w_est/w_true`` about 0.35 at R of about 10), so a heavily damped band
+(R below about 20) needs roughly 9 or more bins per half-power width to pass.
+Correcting the width first would admit unresolved bands, whose coarse grid
+inflates the raw width, with ``eta`` several times too high."""
 
 NOISE_MARGIN_DB = 10.0
 """A band whose mean ``|Y|^2`` is within this many dB of the noise floor is
@@ -184,7 +186,7 @@ class LineResult:
         regime: one of ``REGIMES`` per band.
         reason: why the band has its regime, or a note ('' when there is nothing to say).
         n_bins: bins used in the band's statistics.
-        hw_bins: raw correlation half-width ``w`` in bins (the 'under-resolved' gate judges the corrected ``eta*f_c``).
+        hw_bins: raw correlation half-width ``w`` in bins (the 'under-resolved' gate judges it).
         eta: loss factor, table-corrected (raw ``w/f_c`` when 'under-resolved').
         eta_lo: lower end of the loss factor's interval.
         eta_hi: upper end of the loss factor's interval.
@@ -765,7 +767,6 @@ def _estimate_line(line, f, Y, rows, fc, f_lo, f_hi, kind, spacing, bands, alpha
     """
     noise_why = noise_why or [''] * len(rows)
     ratio = BAND_RATIOS[bands]
-    df = float(f[1] - f[0])
     stats = [None] * len(rows)
     for k, (i0, i1) in enumerate(rows):
         c, B = fc[k], f_hi[k] - f_lo[k]
@@ -791,28 +792,17 @@ def _estimate_line(line, f, Y, rows, fc, f_lo, f_hi, kind, spacing, bands, alpha
         if count < MIN_PEAKS and not line.fit_count[k] > 0:
             line.regime[k], line.reason[k] = 'empty', f'fewer than {MIN_PEAKS} peaks ({count})'
             continue
-        fit = _fit_band(st, c, B, count, kind, spacing, bands, alpha, tables)
-        if _resolved_bins(fit, c, df, st.hw_bins) < UNDER_RESOLVED_BINS:
+        if st.hw_bins < UNDER_RESOLVED_BINS:
             line.regime[k] = 'under-resolved'
             line.reason[k] = ('near the resolution limit' if gated else
                               'under-resolved, or noise (no time record or coherence to tell)')
             line.eta[k] = st.w_hz / c
             _from_peaks(line, k, c, count, B)
             continue
+
+        fit = _fit_band(st, c, B, count, kind, spacing, bands, alpha, tables)
         _settle(line, k, fit, st.s, count, c, B, kind, spacing, bands, alpha, tables)
     return stats
-
-
-def _resolved_bins(fit, fc, df, hw_bins):
-    """The corrected correlation half-width in bins, ``eta*f_c/df``, with ``eta`` the
-    fixed point of rule 6 (``fit.eta``); the raw ``hw_bins`` when that is not finite.
-
-    The raw width ``w`` under-reads the resolution: the tables give
-    ``w_est/w_true`` of about 0.35 at R of about 10. The 'under-resolved'
-    gate exists because the tables cover only resolved true widths, so it
-    judges this corrected width.
-    """
-    return fit.eta * fc / df if math.isfinite(fit.eta) else hw_bins
 
 
 def motion_per_newton(unit: str | None) -> tuple[str | None, float]:
@@ -1142,16 +1132,16 @@ def estimate_overlap(tf_data, channel=0, *, measurement_type='acc', frf_kind='au
     3. no measurable correlation width: 'empty';
     4. fewer than ``MIN_PEAKS`` peaks and no fitted modes in the band: 'empty'
        (fitted modes let the band go on to the next steps);
-    5. corrected half-width ``eta*f_c``, with ``eta`` the fixed point of
-       rule 6, under ``UNDER_RESOLVED_BINS`` bins (the raw half-width ``w``
-       when the fixed point gives no finite ``eta``): 'under-resolved'
-       (``eta = w/f_c``, the raw value, with no interval; ``n`` from the
-       peak count, or from the fitted count with fewer than ``MIN_PEAKS``
-       peaks). The raw width under-reads the resolution (the tables give
-       ``w_est/w_true`` of about 0.35 at R of about 10), and the tables
-       cover only resolved true widths, so the gate judges the corrected
-       one; ``hw_bins`` reports the raw one. Without a time record or a
-       usable coherence the reason says the band may be noise instead;
+    5. raw correlation half-width ``w`` under ``UNDER_RESOLVED_BINS`` bins:
+       'under-resolved' (``eta = w/f_c``, uncorrected and with no interval;
+       ``n`` from the peak count, or from the fitted count with fewer than
+       ``MIN_PEAKS`` peaks). At small R the raw width under-reads the true
+       one (about 0.35 at R of about 10), so a heavily damped band (R below
+       about 20) needs roughly 9 or more bins per half-power width to pass;
+       correcting the width first would admit unresolved bands, whose
+       coarse grid inflates the raw width, with ``eta`` several times too
+       high. Without a time record or a usable coherence the reason says
+       the band may be noise instead;
     6. otherwise ``eta`` is corrected for the width's bias: it is the root
        of ``eta = w/(f_c*q50(m(R), R))`` with ``R = B/(eta*f_c)`` (B the
        band width, ``q50`` the median of the table's width bias, ``m(R)``

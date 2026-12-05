@@ -482,18 +482,25 @@ def _band_3150(m, R, bins_per_width, seed):
     res = ov.estimate_overlap(_tf(f, Y), measurement_type='vel', frf_kind='point', f_range=f_range)
     return res, eta, df
 
-def test_resolution_gate_judges_the_corrected_width():                  # R45
+def test_resolution_gate_judges_the_raw_width():                        # R50
     # R = 10 at 6 bins per half-power width: the finite band biases the raw width
-    # low (w_est/w_true ~ 0.35), so it reads ~2 bins, but the band is resolved
-    regimes, raw = [], []
-    for seed in range(10):
-        res, eta, df = _band_3150(10, 10, 6, seed)
-        regimes.append(res.lines[0].regime[0])
-        raw.append(res.lines[0].hw_bins[0])
-    assert np.median(raw) < ov.UNDER_RESOLVED_BINS                    # the raw width alone would gate
-    assert 'under-resolved' not in regimes
+    # low (w_est/w_true ~ 0.35), so it reads ~2 bins and the gate flags the band
+    runs = [_band_3150(10, 10, 6, seed) for seed in range(10)]
+    under = [(res, df) for res, _, df in runs if res.lines[0].regime[0] == 'under-resolved']
+    assert len(under) > len(runs) / 2
+    for res, df in under:
+        line = res.lines[0]
+        assert line.hw_bins[0] < ov.UNDER_RESOLVED_BINS
+        assert line.eta[0] == pytest.approx(line.hw_bins[0] * df / res.fc[0])   # raw w/f_c
 
-def test_band_at_one_and_a_half_bins_per_width_is_under_resolved():     # R45
+def test_unresolved_bands_do_not_leak_into_statistical():               # R50
+    # at 1.5 bins per half-power width the coarse grid inflates the raw width; a band
+    # passed on a corrected width would read eta several times too high
+    for R in (30, 50):
+        regimes = [_band_3150(3, R, 1.5, seed)[0].lines[0].regime[0] for seed in range(20)]
+        assert 'statistical' not in regimes, (R, regimes)
+
+def test_band_at_one_and_a_half_bins_per_width_is_under_resolved():     # R45, R50
     res, eta, df = _band_3150(10, 100, 1.5, 1)
     line = res.lines[0]
     assert line.regime[0] == 'under-resolved'
