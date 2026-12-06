@@ -36,6 +36,16 @@ export const DEFAULT_OVERLAP_SETTINGS: OverlapSettings = {
   alpha: 3, fMin: null, fMax: null, bandDecay: false,
 };
 
+/** The smallest kurtosis α the core accepts for a mode-spacing statistic. */
+export function alphaMin(spacing: OverlapSettings['spacing']): number {
+  return spacing === 'random' ? 0.01 : 1.01;
+}
+
+/** `alpha` if valid for `spacing`, else the default (3). */
+export function alphaFor(spacing: OverlapSettings['spacing'], alpha: number): number {
+  return Number.isFinite(alpha) && alpha >= alphaMin(spacing) ? alpha : DEFAULT_OVERLAP_SETTINGS.alpha;
+}
+
 /** One TF line as the TF view shows it. */
 export interface OverlapLineInput {
   setId: number;

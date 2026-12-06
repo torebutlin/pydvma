@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import {
-  DEFAULT_OVERLAP_SETTINGS, fitColumnFor, isUniformAxis, oneFrameTf, overlapPayload,
+  DEFAULT_OVERLAP_SETTINGS, alphaFor, alphaMin, fitColumnFor, isUniformAxis, oneFrameTf, overlapPayload,
   type OverlapLineInput,
 } from '../../src/lib/overlap/payload';
 
@@ -117,4 +117,14 @@ test('overlapPayload sends the fit only when a line has a column of it', () => {
   const some = overlapPayload([line({ fitColumn: 0 })], DEFAULT_OVERLAP_SETTINGS, 'acc', M);
   // A number-array matrix still crosses as a typed array.
   expect((some.fit as { M: { data: unknown } }).M.data).toBeInstanceOf(Float64Array);
+});
+
+test('alphaFor keeps a valid alpha and resets an invalid one to 3', () => {
+  expect(alphaMin('random')).toBe(0.01);
+  expect(alphaMin('wl')).toBe(1.01);
+  expect(alphaFor('random', 0.5)).toBe(0.5);
+  expect(alphaFor('wl', 0.5)).toBe(3);
+  expect(alphaFor('even', 1)).toBe(3);
+  expect(alphaFor('even', 1.5)).toBe(1.5);
+  expect(alphaFor('wl', NaN)).toBe(3);
 });

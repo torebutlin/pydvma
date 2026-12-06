@@ -16,7 +16,7 @@
   import type { Selection } from '../../lib/stores/selection';
   import type { OverlapStore } from '../../lib/stores/overlap';
   import type { createOverlapController } from '../../lib/overlap/controller';
-  import type { OverlapSettings } from '../../lib/overlap/payload';
+  import { alphaFor, alphaMin as alphaMinFor, type OverlapSettings } from '../../lib/overlap/payload';
   import { kindNote, pooledRefusal, fmtNum } from '../../lib/overlap/format';
   import { stopEngine } from '../../lib/stores/engine';
   import { NO_LINES_MESSAGE } from '../../lib/overlap/controller';
@@ -79,7 +79,7 @@
     const base = `fitted modes suggest ${fmtNum(l.alphaFit)} (${fmtNum(l.alphaFitLo)}–${fmtNum(l.alphaFitHi)}, ${l.alphaFitModes} modes)`;
     return resultLines.length > 1 ? `${base} (${l.label})` : base;
   });
-  const alphaMin = $derived(s.spacing === 'random' ? 0.01 : 1.01);
+  const alphaMin = $derived(alphaMinFor(s.spacing));
 
   let moreOpen = $state(false);
   const oneEnd = $derived((s.fMin === null) !== (s.fMax === null));
@@ -99,6 +99,9 @@
         <span class="grp-lab">lines</span>
         <div class="grp-ctl">
           <span class="note" data-testid="overlap-lines">{nLines} line{nLines === 1 ? '' : 's'}</span>
+          {#if nLines === 0}
+            <span class="note" data-testid="overlap-nolines">{NO_LINES_MESSAGE}</span>
+          {/if}
           {#if inputs.leftOut.length > 0}
             <span class="note" data-testid="overlap-leftout"
               title="TF lines shown that the tool cannot take">left out: {inputs.leftOut.join('; ')}</span>
@@ -155,7 +158,10 @@
         <span class="grp-lab">spacing</span>
         <div class="grp-ctl">
           <select data-testid="overlap-spacing" aria-label="Mode spacing" value={s.spacing}
-            onchange={(e) => change({ spacing: e.currentTarget.value as OverlapSettings['spacing'] })}>
+            onchange={(e) => {
+              const spacing = e.currentTarget.value as OverlapSettings['spacing'];
+              change({ spacing, alpha: alphaFor(spacing, s.alpha) });
+            }}>
             <option value="wl">irregular (W&amp;L)</option>
             <option value="random">random</option>
             <option value="even">even</option>
@@ -163,7 +169,7 @@
         </div>
       </div>
       <div class="grp">
-        <span class="grp-lab">α</span>
+        <span class="grp-lab alpha">α</span>
         <div class="grp-ctl">
           <input type="number" class="num" data-testid="overlap-alpha" aria-label="Mode-shape kurtosis α"
             min={alphaMin} step="0.1" value={s.alpha}
@@ -228,6 +234,8 @@
 </section>
 
 <style>
+  /* The Greek letter must not be upper-cased to a capital Alpha. */
+  :global(.ctx-card .grp-lab.alpha) { text-transform: none; }
   .rd { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; white-space: nowrap; }
   .num { width: 70px; }
   .warn { color: var(--warn, #b45309); cursor: help; }

@@ -5,7 +5,7 @@
 import { get } from 'svelte/store';
 import { expect, test, beforeEach } from 'vitest';
 import {
-  STAGES, activeStage, betaRequested, capabilities, enabledStages, stageFlags, visibleStages, type StageDef,
+  STAGES, activeStage, betaRequested, capabilities, disabledStageTitle, enabledStages, stageFlags, visibleStages, type StageDef,
 } from '../../src/lib/stores/stages';
 
 beforeEach(() => {
@@ -106,4 +106,11 @@ test('a flagged stage is listed only when its flag is set, right after Fit', () 
   expect(ids.indexOf('overlap')).toBe(ids.indexOf('fit') + 1);
   const ov = STAGES.find((s) => s.id === 'overlap')!;
   expect(ov).toMatchObject({ label: 'Overlap', view: null, needs: 'fitEngine', flag: 'overlap' });
+});
+
+test('a disabled stage tab names itself', () => {
+  const t = (id: string) => disabledStageTitle(STAGES.find((s) => s.id === id)!);
+  expect(t('fit')).toBe('Fit needs a computed transfer function — run Calc TF first');
+  expect(t('overlap')).toBe('Overlap needs a computed transfer function — run Calc TF first');
+  expect(t('acquire')).toBe('Recording from a live input arrives in a future update');
 });

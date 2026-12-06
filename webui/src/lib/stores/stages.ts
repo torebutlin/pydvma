@@ -111,3 +111,10 @@ export const enabledStages = derived(capabilities, $c =>
   visibleStages(STAGES, showHiddenStages, pageFlags).map(s => ({ ...s, enabled: s.needs === 'none'
     || (s.needs === 'liveSource' && $c.liveSource)
     || (s.needs === 'fitEngine' && $c.fitEngine) })));
+
+/** Hover text of a gated, disabled stage tab: what it is waiting for. */
+export function disabledStageTitle(s: Pick<StageDef, 'id' | 'label' | 'needs'>): string {
+  return s.needs === 'liveSource'
+    ? 'Recording from a live input arrives in a future update'
+    : `${s.label} needs a computed transfer function — run Calc TF first`;
+}

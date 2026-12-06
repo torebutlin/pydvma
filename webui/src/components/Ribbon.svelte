@@ -23,7 +23,7 @@
    * after its label; `'hidden'` stages are listed only under `?beta=1`.
    */
   import type { ViewState } from '../lib/stores/viewstate';
-  import { activeStage, enabledStages, type StageDef } from '../lib/stores/stages';
+  import { activeStage, disabledStageTitle, enabledStages, type StageDef } from '../lib/stores/stages';
 
   let { viewState, narrow = false }: { viewState: ViewState; narrow?: boolean } = $props();
 
@@ -36,10 +36,7 @@
     s.status ? `${s.label} (beta): works, but not yet fully tested` : s.label;
 
   /** Explain why a gated stage has no controls yet (design spec §2 tooltips). */
-  const disabledTitle = (s: StageDef): string =>
-    s.needs === 'liveSource'
-      ? 'Recording from a live input arrives in a future update'
-      : 'Fit needs a computed transfer function — run Calc TF first';
+  const disabledTitle = disabledStageTitle;
 
   // Gated stages (Setup/Acquire/Fit in Plan 1) are still NAVIGABLE: clicking
   // one selects it and shows an explanatory placeholder card, rather than a
