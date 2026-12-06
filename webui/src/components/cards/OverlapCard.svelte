@@ -37,14 +37,15 @@
   const legendEntriesStore = $derived(selection.legendEntries);
   const derivedMap = $derived(actions.derived);
 
-  // The lines a Calc would use RIGHT NOW: re-read whenever the legend or the
-  // derived TF results change. A pure read of the document; no engine call.
-  const inputs = $derived.by(() => {
+  // How many lines a Calc would use RIGHT NOW, and those left out: re-read
+  // whenever the legend or the derived TF results change. A count, not the
+  // inputs (`overlapLineSummary` copies no array); no engine call.
+  const lineSummary = $derived.by(() => {
     void $legendEntriesStore;
     void $derivedMap;
-    return actions.overlapInputs();
+    return actions.overlapLineSummary();
   });
-  const nLines = $derived(inputs.lines.length);
+  const nLines = $derived(lineSummary.count);
 
   const s = $derived($ovState.settings);
   const result = $derived($ovState.result);
@@ -68,7 +69,7 @@
           ? 'looks like a point FRF' : 'looks like a transfer FRF'} (Re Y > 0 on ${l.kindFraction.toFixed(2)} of bins)`).join('\n'));
   const typeTitle = $derived(
     resultLines.length === 0
-      ? 'What the TF measures. auto uses the modal fit’s measurement type, or the data’s own suggestion.'
+      ? 'What the TF measures. auto takes the type a point FRF’s data suggest, else the Fit card’s measurement type (acc unless changed there).'
       : resultLines.map((l) => `${l.label}: ${l.measurementType || 'auto'} in use`
           + (l.suggestedType ? `, the data suggest ${l.suggestedType}` : '')).join('\n'));
 
@@ -102,9 +103,9 @@
           {#if nLines === 0}
             <span class="note" data-testid="overlap-nolines">{NO_LINES_MESSAGE}</span>
           {/if}
-          {#if inputs.leftOut.length > 0}
+          {#if lineSummary.leftOut.length > 0}
             <span class="note" data-testid="overlap-leftout"
-              title="TF lines shown that the tool cannot take">left out: {inputs.leftOut.join('; ')}</span>
+              title="TF lines shown that the tool cannot take">left out: {lineSummary.leftOut.join('; ')}</span>
           {/if}
         </div>
       </div>

@@ -4149,6 +4149,37 @@ export function createActions(engine: EngineStore, selection: Selection, setting
     return out;
   }
 
+  /** A line the overlap tool cannot take: `<label> (needs a uniform frequency axis)`. */
+  const overlapLeftOut = (label: string): string => `${label} (needs a uniform frequency axis)`;
+
+  /**
+   * The TF lines the overlap tool takes, before any array is copied: per
+   * working set with a TF, in tray order, its fit spec over the visible
+   * columns (`tfSpecOf`), whether its frequency axis is uniform, and its
+   * visible lines (legend state on or fade) as the index `k` into the spec
+   * with the line's TF-legend label (`set · out/in`) and colour. A column
+   * with no legend entry is not visible. `overlapInputs` builds the lines
+   * from this and `overlapLineSummary` counts them, so the two agree.
+   */
+  function overlapPicks() {
+    const d = get(derived);
+    const entries = tfTransformEntries(
+      get(selection.legendEntries), (id) => d[id]?.tf?.chIn, get(selection.channelLabel));
+    const sets: { ws: WorkingSet; spec: FitSpec; uniform: boolean;
+                  picks: { k: number; label: string; color: string }[] }[] = [];
+    for (const ws of working) {
+      const spec = tfSpecOf(ws, true);
+      if (!spec) continue;
+      const picks: { k: number; label: string; color: string }[] = [];
+      for (let k = 0; k < spec.cols.length; k++) {
+        const entry = entries.find((e) => e.setId === ws.setId && e.ch === spec.chans[k]);
+        if (entry) picks.push({ k, label: entry.label, color: entry.color });
+      }
+      if (picks.length > 0) sets.push({ ws, spec, uniform: isUniformAxis(spec.slice.axis), picks });
+    }
+    return { d, sets };
+  }
+
   /**
    * The overlap tool's lines: every visible TF line (legend state on or
    * fade) of the working sets, in tray order, as the TF view shows it — its
@@ -4170,35 +4201,31 @@ export function createActions(engine: EngineStore, selection: Selection, setting
    * with modes (`fitColumnFor`); `fallbackType` is the model's measurement
    * type, the Fit card's. `fitMatrix` is the model's matrix at this moment,
    * kept with the lines so a result and its evidence use the same model.
+   *
+   * Every call copies each line's column, coherence and time record; to
+   * count the lines, use `overlapLineSummary`.
    */
   function overlapInputs(): OverlapInputs {
     const cur = modal?.get();
     const targets = cur && cur.matrix && cur.modes.length > 0 ? cur.targets : [];
-    const d = get(derived);
-    const entries = tfTransformEntries(
-      get(selection.legendEntries), (id) => d[id]?.tf?.chIn, get(selection.channelLabel));
+    const { d, sets } = overlapPicks();
     const lines: OverlapLineInput[] = [];
     const leftOut: string[] = [];
-    for (const ws of working) {
-      const spec = tfSpecOf(ws, true);
-      if (!spec) continue;
+    for (const { ws, spec, uniform, picks } of sets) {
+      if (!uniform) {
+        for (const p of picks) leftOut.push(overlapLeftOut(p.label));
+        continue;
+      }
       const { slice, chIn } = spec;
-      const uniform = isUniformAxis(slice.axis);
       const total = slice.data.shape[1];
       const timed = chIn !== null && hasTimeData(ws.time) && oneFrameTf(tfSettings(ws.setId));
       const samples = timed ? ws.time.arrays.time_data.data as ArrayLike<number> : null;
       const nCh = timed ? itemChannels(ws.time) : 0;
       const force = samples && chIn !== null && chIn < nCh ? timeColumn(samples, nCh, chIn) : null;
       const freq = Float64Array.from(slice.axis);   // one copy, shared by the set's lines
-      for (let k = 0; k < spec.cols.length; k++) {
+      for (const { k, label, color } of picks) {
         const col = spec.cols[k];
         const ch = spec.chans[k];
-        const entry = entries.find((e) => e.setId === ws.setId && e.ch === ch);
-        if (!entry) continue;                 // no legend entry: not visible
-        if (!uniform) {
-          leftOut.push(`${entry.label} (needs a uniform frequency axis)`);
-          continue;
-        }
         const g = tfLineFactor(ws.setId, ch, chIn);
         let coherence: Float64Array | null = null;
         if (slice.coherence) {
@@ -4206,7 +4233,7 @@ export function createActions(engine: EngineStore, selection: Selection, setting
           for (let r = 0; r < coherence.length; r++) coherence[r] = slice.coherence.re[r * total + col];
         }
         lines.push({
-          setId: ws.setId, ch, label: entry.label, color: entry.color,
+          setId: ws.setId, ch, label, color,
           freq,
           tf: interleaveTf(slice, [col], [g]),
           coherence,
@@ -4222,6 +4249,22 @@ export function createActions(engine: EngineStore, selection: Selection, setting
       lines, leftOut, fallbackType: cur?.mt ?? 'acc',
       fitMatrix: targets.length ? (cur?.matrix ?? null) : null,
     };
+  }
+
+  /**
+   * How many lines `overlapInputs` would send now (`count`) and its
+   * `leftOut` notes, without copying any array: the overlap card reads this
+   * on every legend or TF change, where building the inputs would copy each
+   * line's column and time record (tens of MB a click on a large set).
+   */
+  function overlapLineSummary(): { count: number; leftOut: string[] } {
+    let count = 0;
+    const leftOut: string[] = [];
+    for (const { uniform, picks } of overlapPicks().sets) {
+      if (uniform) count += picks.length;
+      else for (const p of picks) leftOut.push(overlapLeftOut(p.label));
+    }
+    return { count, leftOut };
   }
 
   /**
@@ -4736,7 +4779,7 @@ export function createActions(engine: EngineStore, selection: Selection, setting
     hasComputed, resampleTime, resampleSets, undoResample,
     calcFit, fitLineSummary, calcDamping, calcDampingBands, setCsdPair,
     /** The overlap tool (`?overlap=1`) — see each function's doc. */
-    overlapInputs, calcOverlap, overlapEvidence,
+    overlapInputs, overlapLineSummary, calcOverlap, overlapEvidence,
     /** Subset Save/Export (round-12 "Choose sets…") — see each function's doc. */
     choosableSets, subsetDataset,
     getCalibration, getCalibrationSettings, setCalFactors, getTfCalibration, setTfCalibration,

@@ -4,7 +4,7 @@
  * engine. The engine is a fake; the payload it records is what Python gets.
  */
 import { get, writable } from 'svelte/store';
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { createActions } from '../../src/lib/analysis/actions';
 import { createSelection } from '../../src/lib/stores/selection';
 import { createAnalysisSettings } from '../../src/lib/stores/analysisSettings';
@@ -141,6 +141,33 @@ test('a visible BLA set lands in leftOut, named as its legend line', async () =>
   const inputs = actions.overlapInputs();
   expect(pairs(inputs.lines)).toEqual([[A, 1], [A, 2], [B, 1]]);
   expect(inputs.leftOut).toEqual(['BLA q1 · ch_2 (needs a uniform frequency axis)']);
+});
+
+test('overlapLineSummary counts what overlapInputs would send, and copies no array', async () => {
+  const { actions, sel, A, B } = await loaded();
+  const agree = () => {
+    const inputs = actions.overlapInputs();
+    expect(actions.overlapLineSummary()).toEqual({ count: inputs.lines.length, leftOut: inputs.leftOut });
+  };
+  agree();
+  expect(actions.overlapLineSummary().count).toBe(3);
+  sel.cycleLine(A, 2); sel.cycleLine(A, 2);          // A ch 2: on → fade → off
+  agree();
+  actions.addBlaSets([blaResult()], { names: ['BLA q1'], channelLabels: ['ch_2'], timestring: 't' });
+  agree();
+  expect(actions.overlapLineSummary()).toEqual({ count: 2, leftOut: ['BLA q1 · ch_2 (needs a uniform frequency axis)'] });
+  sel.cycleLine(B, 1); sel.cycleLine(B, 1);
+  agree();
+
+  const from = vi.spyOn(Float64Array, 'from');
+  try {
+    actions.overlapLineSummary();
+    expect(from).not.toHaveBeenCalled();
+    actions.overlapInputs();
+    expect(from).toHaveBeenCalled();                  // the spy sees the copies overlapInputs makes
+  } finally {
+    from.mockRestore();
+  }
 });
 
 test("a calibrated line's tf is the raw column times its TF factor, with its unit", async () => {
