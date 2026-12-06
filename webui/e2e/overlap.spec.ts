@@ -200,6 +200,15 @@ test.describe('@engine', () => {
     await expect(page.getByTestId('overlap-calc')).toBeVisible({ timeout: 200_000 });
     console.log(`OVERLAP_TIMING recompute, changed request (octave bands, point path, incl. 300 ms debounce): ${Date.now() - t4} ms`);
 
+    // The default request again (third octaves, point path) on the warm engine. The
+    // cache now holds the octave result, so this is a full recompute: the case the
+    // spec's pyodide budgets are stated for.
+    const t5 = Date.now();
+    await page.getByTestId('overlap-bands').selectOption('third-octave');
+    await expect(page.getByTestId('overlap-band')).toHaveCount(bandCount, { timeout: 200_000 });
+    await expect(page.getByTestId('overlap-calc')).toBeVisible({ timeout: 200_000 });
+    console.log(`OVERLAP_TIMING recompute, default request (third octaves, point path, incl. 300 ms debounce): ${Date.now() - t5} ms`);
+
     // Evidence open for one band (the engine's one-entry cache holds the result just computed).
     await page.getByTestId('overlap-band').and(page.locator('[data-regime="separate"], [data-regime="statistical"], [data-regime="undecided"]'))
       .first().click({ force: true });  // the bands sit in a transparent pointer layer
