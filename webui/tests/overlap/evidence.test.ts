@@ -28,17 +28,17 @@ describe('evidenceShown', () => {
 
 describe('captions', () => {
   it('correlation, normal and under-resolved', () => {
-    expect(correlationCaption(ev(), 0.0098)).toBe('half-width 3.1 Hz = 12 bins → η 0.0098 (table-corrected)');
+    expect(correlationCaption(ev(), 0.0098)).toBe('half-width 3.1 Hz = 12 bins, so η 0.0098 (table-corrected)');
     expect(correlationCaption(ev({ regime: 'under-resolved' }), 0.0098))
-      .toBe('half-width 3.1 Hz = 12 bins → η 0.0098 (raw)');
+      .toBe('half-width 3.1 Hz = 12 bins, so η 0.0098 (raw)');
   });
   it('curve, normal and lower bound', () => {
-    expect(curveCaption(ev())).toBe('r 0.82 → m 0.90 (0.60–1.4)');
+    expect(curveCaption(ev())).toBe('r 0.82, so m 0.90 (0.60–1.4)');
     expect(curveCaption(ev({ lowerBound: true, m: 2.5 })))
-      .toBe('r 0.82 → m ≥ 2.5 (lower bound: r is on the flat part)');
+      .toBe('r 0.82, so m at least 2.5 (lower bound: r is on the flat part)');
   });
   it('curve with an open upper end', () => {
-    expect(curveCaption(ev({ mHi: Infinity }))).toBe('r 0.82 → m 0.90 (0.60–∞)');
+    expect(curveCaption(ev({ mHi: Infinity }))).toBe('r 0.82, so m 0.90 (0.60 or more)');
   });
   it('peaks, with and without an expected count, and pooled', () => {
     expect(peaksCaption(ev(), 3.4)).toBe('3 peaks counted, 3 expected at this m');
@@ -56,11 +56,11 @@ describe('captions with NaN', () => {
       .toBe('r 0.82: the variance gives no m (under-resolved)');
   });
   it('curve: a missing interval is left out', () => {
-    expect(curveCaption(ev({ mLo: NaN, mHi: NaN }))).toBe('r 0.82 → m 0.90');
+    expect(curveCaption(ev({ mLo: NaN, mHi: NaN }))).toBe('r 0.82, so m 0.90');
   });
   it('correlation: never prints NaN', () => {
     expect(correlationCaption(ev({ wHz: NaN }), 0.01)).toBe('no half-width found for this band');
-    expect(correlationCaption(ev({ hwBins: NaN }), 0.0098)).toBe('half-width 3.1 Hz → η 0.0098 (table-corrected)');
+    expect(correlationCaption(ev({ hwBins: NaN }), 0.0098)).toBe('half-width 3.1 Hz, so η 0.0098 (table-corrected)');
     expect(correlationCaption(ev(), NaN)).toBe('half-width 3.1 Hz = 12 bins');
   });
 });

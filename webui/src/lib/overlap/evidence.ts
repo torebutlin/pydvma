@@ -15,30 +15,40 @@ export function evidenceShown(e: OverlapEvidence): boolean {
 
 /**
  * What the correlation panel says: the half-width in Hz and bins, and the η it
- * gives. A part the core could not give (NaN) is left out, never printed as NaN.
+ * gives ('half-width 3.1 Hz = 12 bins, so η 0.0098 (table-corrected)'). A part
+ * the core could not give (NaN) is left out, never printed as NaN.
+ *
+ * The captions are worded in characters the figure font has (no →, ≥, ∞), as
+ * the evidence figures print them (`lib/export/overlapFigure.ts`); the screen
+ * shows the same words.
  */
 export function correlationCaption(e: OverlapEvidence, eta: number): string {
   const how = e.regime === 'under-resolved' ? 'raw' : 'table-corrected';
   if (!Number.isFinite(e.wHz)) return 'no half-width found for this band';
   const bins = Number.isFinite(e.hwBins) ? ` = ${Math.round(e.hwBins)} bins` : '';
-  const tail = Number.isFinite(eta) ? ` → η ${fmtNum(eta)} (${how})` : '';
+  const tail = Number.isFinite(eta) ? `, so η ${fmtNum(eta)} (${how})` : '';
   return `half-width ${fmtNum(e.wHz)} Hz${bins}${tail}`;
 }
 
 /**
  * What the calibration-curve panel says: r, and the m (or lower bound on m)
- * it maps to. The core leaves m NaN for an under-resolved band and for a fit
- * that says nothing; that case gets its own text.
+ * it maps to: 'r 0.82, so m 0.90 (0.60–1.4)', 'r 0.82, so m at least 2.5
+ * (lower bound: …)', and '(0.60 or more)' for an interval with no upper end.
+ * An interval without a finite lower end is left out. The core leaves m NaN
+ * for an under-resolved band and for a fit that says nothing; that case gets
+ * its own text. Worded, like `correlationCaption`, in characters the figure
+ * font has.
  */
 export function curveCaption(e: OverlapEvidence): string {
   if (!Number.isFinite(e.m)) {
     const why = e.regime === 'under-resolved' ? ' (under-resolved)' : '';
     return `r ${fmtNum(e.stat)}: the variance gives no m${why}`;
   }
-  const head = `r ${fmtNum(e.stat)} → m`;
-  if (e.lowerBound) return `${head} ≥ ${fmtNum(e.m)} (lower bound: r is on the flat part)`;
-  const span = Number.isFinite(e.mLo) && !Number.isNaN(e.mHi)
-    ? ` (${fmtNum(e.mLo)}–${fmtNum(e.mHi)})` : '';
+  const head = `r ${fmtNum(e.stat)}, so m`;
+  if (e.lowerBound) return `${head} at least ${fmtNum(e.m)} (lower bound: r is on the flat part)`;
+  const span = !Number.isFinite(e.mLo) ? ''
+    : e.mHi === Infinity ? ` (${fmtNum(e.mLo)} or more)`
+    : Number.isFinite(e.mHi) ? ` (${fmtNum(e.mLo)}–${fmtNum(e.mHi)})` : '';
   return `${head} ${fmtNum(e.m)}${span}`;
 }
 

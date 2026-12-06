@@ -3,6 +3,7 @@ import {
   figureStamp, overlapChartFigure, overlapEvidenceFigure, overlapStackFigure, STACK_CHARTS, WHISKER_PX,
 } from '../../src/lib/export/overlapFigure';
 import { printFigureSvg, type PrintFigureInput } from '../../src/lib/export/printFigure';
+import { FIGURE_FONT_METRICS } from '../../src/lib/export/fonts/figureFontMetrics';
 import { POOLED_INK } from '../../src/lib/overlap/charts';
 import { curveKey, peaksCaption } from '../../src/lib/overlap/evidence';
 import { REGIME_FILL } from '../../src/lib/overlap/format';
@@ -189,7 +190,7 @@ describe('overlapEvidenceFigure', () => {
     const m = f.panes[0].model;
     expect(m.lines.some((l) => l.marker === 'dot' && l.markerOnly)).toBe(true);
     expect(m.lines.find((l) => l.x.length === 2 && l.x[0] === 3)?.y).toEqual(m.yRange);
-    expect(f.legend!.entries[2].label).toBe('half-width 3.0 Hz = 12 bins → η 0.0098 (table-corrected)');
+    expect(f.legend!.entries[2].label).toBe('half-width 3.0 Hz = 12 bins, so η 0.0098 (table-corrected)');
     expect(() => printFigureSvg(f)).not.toThrow();
   });
   it('the peaks figure: ○ peaks, + fitted modes, the caption per mode', () => {
@@ -220,5 +221,72 @@ describe('overlapEvidenceFigure', () => {
 describe('figureStamp', () => {
   it('is YYYY-MM-DD_HHMM in local time', () => {
     expect(figureStamp(new Date(2026, 11, 6, 9, 5))).toBe('2026-12-06_0905');
+  });
+});
+
+describe('every character an overlap figure prints is in the figure font', () => {
+  /** Every text of figure input `f`: axis labels and legend rows, then what the renderer prints (ticks included). */
+  function texts(f: PrintFigureInput): string[] {
+    const out: string[] = [];
+    for (const p of f.panes) out.push(p.model.xLabel, p.model.yLabel, p.model.y2Label ?? '');
+    for (const e of f.legend?.entries ?? []) out.push(e.label);
+    out.push(...printFigureSvg(f).texts.map((t) => t.text));
+    return out;
+  }
+  /** The characters of `all` with no advance in the font, as 'text: char U+code'. */
+  function missing(all: string[]): string[] {
+    const bad = new Set<string>();
+    for (const t of all) {
+      for (const ch of t) {
+        if (FIGURE_FONT_METRICS.advances[String(ch.codePointAt(0))] === undefined) {
+          bad.add(`${t}: ${ch} U+${ch.codePointAt(0)!.toString(16).toUpperCase()}`);
+        }
+      }
+    }
+    return [...bad];
+  }
+
+  it('charts, stacks and evidence panels, in every mode and caption variant', () => {
+    const massed = (label: string) => full(label, {
+      M: F([0.5, 0.6, NaN, NaN]), MLo: F([0.4, 0.5, NaN, NaN]), MHi: F([0.6, 0.7, NaN, NaN]),
+      mLowerBound: [true, false, false, false], mHi: F([NaN, Infinity, 3, 3]),
+      regime: ['statistical', 'separate', 'under-resolved', 'undecided'],
+    });
+    const lines = [massed('a'), massed('b')];
+    const each = makeResult(lines);
+    const pooled = makeResult(lines, massed('pooled'));
+    const all: string[] = [];
+    for (const r of [each, pooled]) {
+      const inputs = makeInputs(r.lines);
+      const focus = r.pooled ? 'pooled' as const : 0;
+      for (const mode of ['eta', 'Q', 'T60'] as const) {
+        for (const id of STACK_CHARTS) {
+          const f = overlapChartFigure(id, r, inputs, mode, focus, 160);
+          expect(f, id).not.toBeNull();
+          all.push(...texts(f!));
+        }
+        all.push(...texts(overlapStackFigure(r, inputs, mode, focus, 160)));
+      }
+    }
+    const variants: OverlapEvidence[] = [
+      ev(), ev({ regime: 'under-resolved' }), ev({ hwBins: NaN }), ev({ lowerBound: true, m: 2.5 }),
+      ev({ mHi: Infinity }), ev({ mLo: NaN, mHi: NaN }), ev({ m: NaN, mLo: NaN, mHi: NaN }),
+      ev({ wHz: NaN, hwBins: NaN }), ev({ peaks: [] }),
+    ];
+    for (const e of variants) {
+      for (const pooledLine of [false, true]) {
+        for (const p of ['correlation', 'curve', 'peaks'] as const) {
+          for (const [eta, expected] of [[0.0098, 3.4], [NaN, NaN]]) {
+            const f = overlapEvidenceFigure(p, e, eta, expected, 160, pooledLine);
+            expect(f).not.toBeNull();
+            all.push(...texts(f!));
+          }
+        }
+      }
+    }
+    // The captions with the most symbols are among the texts checked.
+    expect(all).toContain(peaksCaption(ev(), 3.4, true));
+    expect(all.some((t) => t.includes('lower bound'))).toBe(true);
+    expect(missing(all)).toEqual([]);
   });
 });
