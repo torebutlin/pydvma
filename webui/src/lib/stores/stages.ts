@@ -11,7 +11,7 @@ import type { ViewId } from './viewstate';
  * stage is enabled.
  */
 export interface StageDef {
-  id: 'setup' | 'acquire' | 'live' | 'time' | 'frequency' | 'tf' | 'bla' | 'sono' | 'fit' | 'export';
+  id: 'setup' | 'acquire' | 'live' | 'time' | 'frequency' | 'tf' | 'bla' | 'sono' | 'fit' | 'overlap' | 'export';
   label: string;
   view: ViewId | null;               // null = keeps current view (export) or own render (live)
   needs: 'none' | 'liveSource' | 'fitEngine';
@@ -23,6 +23,11 @@ export interface StageDef {
    * `dvma.launch(beta=True)`), and then marked beta too.
    */
   status?: 'beta' | 'hidden';
+  /**
+   * A stage with a flag is listed only when the page's URL has `<flag>=1`
+   * (see `stageFlags`); without it the app is exactly as before.
+   */
+  flag?: 'overlap';
 }
 // The ribbon's order is the order of a measurement (Tore, 2026-11-09):
 // configure, watch the signal, record, then the analysis views in the
@@ -36,6 +41,9 @@ export const STAGES: StageDef[] = [
   { id: 'frequency', label: 'Frequency', view: 'frequency', needs: 'none' },
   { id: 'tf', label: 'TF', view: 'tf', needs: 'none' },
   { id: 'fit', label: 'Fit', view: 'tf', needs: 'fitEngine' },
+  // The experimental modal-overlap tool: no view of its own yet, so the plot
+  // region keeps the current view while it is open. Listed only with `?overlap=1`.
+  { id: 'overlap', label: 'Overlap', view: null, needs: 'fitEngine', flag: 'overlap' },
   { id: 'sono', label: 'Sonogram', view: 'sono', needs: 'none' },
   // Schoukens BLA ("Nonlin"): a measurement stage — it DRIVES the output and
   // captures, so it gates on a live source exactly like Acquire, and it lands
@@ -53,10 +61,27 @@ export function betaRequested(search: string): boolean {
   return new URLSearchParams(search).get('beta') === '1';
 }
 
-/** The stages the ribbon lists: `'hidden'` ones only when `showHidden`. */
-export function visibleStages(stages: StageDef[], showHidden: boolean): StageDef[] {
-  return stages.filter(s => s.status !== 'hidden' || showHidden);
+/** The flags of `STAGES` a page's query string switches on (`?overlap=1`). */
+export function stageFlags(search: string): Set<string> {
+  const q = new URLSearchParams(search);
+  const on = new Set<string>();
+  for (const s of STAGES) if (s.flag && q.get(s.flag) === '1') on.add(s.flag);
+  return on;
 }
+
+/**
+ * The stages the ribbon lists: `'hidden'` ones only when `showHidden`, and
+ * a flagged one only when its flag is in `flags`.
+ */
+export function visibleStages(
+  stages: StageDef[], showHidden: boolean, flags: ReadonlySet<string> = new Set(),
+): StageDef[] {
+  return stages.filter(s => (s.status !== 'hidden' || showHidden) && (!s.flag || flags.has(s.flag)));
+}
+
+/** The flags this page was opened with, read once from its URL. */
+export const pageFlags: ReadonlySet<string> =
+  typeof window !== 'undefined' ? stageFlags(window.location.search) : new Set();
 
 /** Whether this page shows hidden stages, read once from its URL. */
 export const showHiddenStages =
@@ -83,6 +108,6 @@ export const activeStage = writable<StageDef['id']>('setup');
  * their capability gate.
  */
 export const enabledStages = derived(capabilities, $c =>
-  visibleStages(STAGES, showHiddenStages).map(s => ({ ...s, enabled: s.needs === 'none'
+  visibleStages(STAGES, showHiddenStages, pageFlags).map(s => ({ ...s, enabled: s.needs === 'none'
     || (s.needs === 'liveSource' && $c.liveSource)
     || (s.needs === 'fitEngine' && $c.fitEngine) })));

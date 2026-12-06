@@ -5,7 +5,7 @@
 import { get } from 'svelte/store';
 import { expect, test, beforeEach } from 'vitest';
 import {
-  STAGES, activeStage, betaRequested, capabilities, enabledStages, visibleStages, type StageDef,
+  STAGES, activeStage, betaRequested, capabilities, enabledStages, stageFlags, visibleStages, type StageDef,
 } from '../../src/lib/stores/stages';
 
 beforeEach(() => {
@@ -18,7 +18,7 @@ test('the app opens on Setup, the first stage of the workflow', () => {
 });
 
 test('the ribbon follows a measurement: set up, watch, record, analyse, export', () => {
-  expect(STAGES.map((s) => s.label)).toEqual([
+  expect(visibleStages(STAGES, false).map((s) => s.label)).toEqual([
     'Setup', 'Live', 'Acquire', 'Time', 'Frequency', 'TF', 'Fit', 'Sonogram', 'Nonlin', 'Export',
   ]);
 });
@@ -43,11 +43,11 @@ test('Live is enabled when liveSource flips true', () => {
   expect(live!.enabled).toBe(true);
 });
 
-test('all ten stages are present', () => {
-  expect(STAGES).toHaveLength(10);
+test('all ten stages are present, plus the flagged Overlap right after Fit', () => {
+  expect(STAGES).toHaveLength(11);
   const ids = STAGES.map((s) => s.id);
   expect(ids).toEqual([
-    'setup', 'live', 'acquire', 'time', 'frequency', 'tf', 'fit', 'sono', 'bla', 'export',
+    'setup', 'live', 'acquire', 'time', 'frequency', 'tf', 'fit', 'overlap', 'sono', 'bla', 'export',
   ]);
 });
 
@@ -70,8 +70,8 @@ test('Nonlin follows the liveSource capability gate', () => {
 
 test('Nonlin is marked beta and every listed stage is either finished or beta', () => {
   expect(STAGES.find((s) => s.id === 'bla')!.status).toBe('beta');
-  // No stage is hidden today, so a normal page lists all ten.
-  expect(get(enabledStages).map((s) => s.id)).toEqual(STAGES.map((s) => s.id));
+  // No stage is hidden today and Overlap needs its flag, so a normal page lists all ten.
+  expect(get(enabledStages).map((s) => s.id)).toEqual(STAGES.map((s) => s.id).filter((i) => i !== 'overlap'));
 });
 
 test('?beta=1, and only that, asks for hidden stages', () => {
@@ -90,4 +90,20 @@ test('hidden stages are listed only when asked for; beta ones always', () => {
   ];
   expect(visibleStages(stages, false).map((s) => s.label)).toEqual(['Time', 'Nonlin']);
   expect(visibleStages(stages, true).map((s) => s.label)).toEqual(['Time', 'Nonlin', 'Draft']);
+});
+
+test('?overlap=1, and only that, sets the overlap flag', () => {
+  expect(stageFlags('?overlap=1').has('overlap')).toBe(true);
+  expect(stageFlags('?fixture=3ch&overlap=1').has('overlap')).toBe(true);
+  expect(stageFlags('?overlap=0').has('overlap')).toBe(false);
+  expect(stageFlags('').has('overlap')).toBe(false);
+});
+
+test('a flagged stage is listed only when its flag is set, right after Fit', () => {
+  expect(visibleStages(STAGES, false).map((s) => s.id)).not.toContain('overlap');
+  expect(visibleStages(STAGES, true).map((s) => s.id)).not.toContain('overlap');
+  const ids = visibleStages(STAGES, false, new Set(['overlap'])).map((s) => s.id);
+  expect(ids.indexOf('overlap')).toBe(ids.indexOf('fit') + 1);
+  const ov = STAGES.find((s) => s.id === 'overlap')!;
+  expect(ov).toMatchObject({ label: 'Overlap', view: null, needs: 'fitEngine', flag: 'overlap' });
 });

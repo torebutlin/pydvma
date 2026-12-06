@@ -31,7 +31,7 @@
   import ToastHost from './components/ToastHost.svelte';
   import SonoIncludeDialog from './components/SonoIncludeDialog.svelte';
   import FileDialog from './components/FileDialog.svelte';
-  import { activeStage, capabilities } from './lib/stores/stages';
+  import { activeStage, capabilities, stageFlags } from './lib/stores/stages';
   import { createViewState, type ViewId } from './lib/stores/viewstate';
   import { createSelection, LINE_WEIGHT_PX } from './lib/stores/selection';
   import { createAnalysisSettings } from './lib/stores/analysisSettings';
@@ -77,6 +77,8 @@
   import { createAcquireStore } from './lib/stores/acquire';
   import { createMonitorStore } from './lib/stores/monitor';
   import { createBlaStore } from './lib/stores/bla';
+  import { createOverlapStore } from './lib/stores/overlap';
+  import { createOverlapController } from './lib/overlap/controller';
   import { initTheme } from './lib/stores/theme';
   import { selectProvider, fetchServeConfig, deviceCapsFor } from './lib/audio/provider';
   import {
@@ -223,6 +225,24 @@
   // I2/I3 start-race guards and the C2 setup-throw stream release still
   // apply inside the store + source layer.
   onDestroy(() => monitor.stop());
+
+  // The overlap tool (`?overlap=1`): its store and controller exist only when
+  // the page asked for it, so without the flag nothing here runs. The
+  // controller hears every change of the legend and of the derived TF
+  // results (the lines it estimates) and whether its stage is open.
+  const overlapOn = stageFlags(window.location.search).has('overlap');
+  const overlap = overlapOn ? createOverlapStore() : undefined;
+  const overlapController = overlap ? createOverlapController({ store: overlap, actions }) : undefined;
+  if (overlapController) {
+    // A store subscription fires once on subscribe; skip that first call.
+    const quiet = (fn: () => void) => { let first = true; return () => { if (first) first = false; else fn(); }; };
+    const unsubs = [
+      selection.legendEntries.subscribe(quiet(() => overlapController.inputsChanged())),
+      actions.derived.subscribe(quiet(() => overlapController.inputsChanged())),
+      activeStage.subscribe((id) => overlapController.setActive(id === 'overlap')),
+    ];
+    onDestroy(() => { for (const u of unsubs) u(); overlapController.dispose(); });
+  }
 
   // ---- File I/O state (Task 13): working directory + autosave ----
   // The working directory is where Save writes and autosave persists.
@@ -1765,6 +1785,8 @@
     {modal}
     {damping}
     {bla}
+    {overlap}
+    {overlapController}
     onFitDamping={refitDamping}
     onsavefigure={saveFigure}
     {workdir}

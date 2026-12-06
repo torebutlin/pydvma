@@ -76,12 +76,16 @@ export function createOverlapStore() {
       });
     },
     setBusy: (busy: boolean) => set({ busy }),
-    setError: (error: string) => set({ error }),
-    setInfo: (info: string) => set({ info }),
+    setError: (error: string) => set({ error, info: '' }),
+    setInfo: (info: string) => set({ info, error: '' }),
     setFocus: (focus: number | 'pooled') => set({ focus }),
-    select: (selected: OverlapSelection | null) => update((s) => ({
-      ...s, selected, evidence: selected === null ? null : s.evidence, evidenceError: '',
-    })),
+    /** Select a band cell; the evidence and its error go when the band or line changes. */
+    select: (selected: OverlapSelection | null) => update((s) => {
+      const same = selected !== null && s.selected !== null
+        && selected.band === s.selected.band && selected.line === s.selected.line;
+      return same ? { ...s, selected }
+        : { ...s, selected, evidence: null, evidenceError: '' };
+    }),
     setZoom: (zoom: [number, number] | null) => set({ zoom }),
     setEtaMode: (etaMode: 'eta' | 'Q' | 'T60') => set({ etaMode }),
     openEvidence: (evidenceOpen: boolean) => set({ evidenceOpen }),

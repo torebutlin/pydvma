@@ -47,11 +47,15 @@ export function createOverlapController(deps: {
     // Inputs and the call back to back: nothing may change the lines between.
     const inputs = actions.overlapInputs();
     if (inputs.lines.length === 0) {
+      calcSeq += 1;                  // an older in-flight result must not land now
+      store.setBusy(false);
       store.setError(NO_LINES_MESSAGE);
       return;
     }
     const settings = { ...store.get().settings };
     const seq = ++calcSeq;
+    store.setError('');
+    store.setInfo('');
     store.setBusy(true);
     let pending;
     try {

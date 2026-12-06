@@ -76,3 +76,28 @@ test('the result keeps its own copy of the settings it came from', () => {
   s.alpha = 9;
   expect(st.get().resultSettings!.alpha).toBe(3);
 });
+
+test('setError clears info and setInfo clears error', () => {
+  const st = createOverlapStore();
+  st.setInfo('i'); st.setError('e');
+  expect(st.get().info).toBe('');
+  expect(st.get().error).toBe('e');
+  st.setInfo('i2');
+  expect(st.get().error).toBe('');
+  expect(st.get().info).toBe('i2');
+});
+
+test('select clears the evidence and its error when the band or line changes, keeps them otherwise', () => {
+  const st = createOverlapStore();
+  st.select({ band: 1, line: 0 });
+  st.setEvidence({ m: 1 } as never); st.setEvidenceError('x');
+  st.select({ band: 1, line: 0 });
+  expect(st.get().evidence).not.toBeNull();
+  expect(st.get().evidenceError).toBe('x');
+  st.select({ band: 2, line: 0 });
+  expect(st.get().evidence).toBeNull();
+  expect(st.get().evidenceError).toBe('');
+  st.setEvidence({ m: 1 } as never);
+  st.select({ band: 2, line: 1 });
+  expect(st.get().evidence).toBeNull();
+});

@@ -23,6 +23,8 @@
   import type { ModalStore } from '../lib/stores/modal';
   import type { DampingStore } from '../lib/stores/damping';
   import type { BlaStore } from '../lib/stores/bla';
+  import type { OverlapStore } from '../lib/stores/overlap';
+  import type { createOverlapController } from '../lib/overlap/controller';
   import type { WorkDir } from '../lib/files/workdir';
   import type { Toasts } from '../lib/stores/toast';
   import TimeCard from './cards/TimeCard.svelte';
@@ -35,6 +37,7 @@
   import AcquireCard from './cards/AcquireCard.svelte';
   import LiveCard from './cards/LiveCard.svelte';
   import BlaCard from './cards/BlaCard.svelte';
+  import OverlapCard from './cards/OverlapCard.svelte';
 
   let {
     narrow = false,
@@ -48,6 +51,8 @@
     modal,
     damping,
     bla,
+    overlap = undefined,
+    overlapController = undefined,
     onFitDamping,
     onsavefigure,
     workdir,
@@ -74,6 +79,9 @@
     damping: DampingStore;
     /** Schoukens BLA run store — drives the Nonlin stage's card. */
     bla: BlaStore;
+    /** Overlap tool store and controller; present only with `?overlap=1`. */
+    overlap?: OverlapStore;
+    overlapController?: ReturnType<typeof createOverlapController>;
     /** Run/refresh the damping fit with the damping store's current knobs. */
     onFitDamping: () => void;
     /** App's Save Figure, handed the Export card's filename (the figure source and dialogs live in App). */
@@ -115,6 +123,8 @@
     <SonoCard {viewState} {actions} {selection} {analysisSettings} {damping} {onFitDamping} />
   {:else if $activeStage === 'fit'}
     <FitCard {actions} {analysisSettings} {selection} {viewState} {modal} />
+  {:else if $activeStage === 'overlap' && overlap && overlapController}
+    <OverlapCard {overlap} controller={overlapController} {actions} {selection} />
   {:else if $activeStage === 'export'}
     <ExportCard {onsavefigure} {workdir} {onsave} {toasts} {hasData} {exporter} bind:autosaveEnabled />
   {:else}

@@ -259,3 +259,27 @@ test('dispose drops a pending recompute and ignores a late result', async () => 
   await p2;
   expect(store.get().result!.fc.length).toBe(4);
 });
+
+test('no lines after a calc started: the older in-flight result cannot land and busy clears', async () => {
+  const { store, ctl, state, calcs } = setup(1);
+  const p1 = ctl.calc();
+  expect(store.get().busy).toBe(true);
+  state.inputs = inputsOf(0);
+  await ctl.calc();
+  expect(store.get().busy).toBe(false);
+  calcs[0].d.resolve(result(4));
+  await p1;
+  expect(store.get().result).toBeNull();
+});
+
+test('a calc start clears the error and the info', async () => {
+  const { store, ctl, calcs } = setup(1);
+  store.setError('old');
+  const p = ctl.calc();
+  expect(store.get().error).toBe('');
+  calcs[0].d.reject(new EngineStoppedError()); await p;
+  expect(store.get().info).toBe(ENGINE_STOPPED_MESSAGE);
+  const p2 = ctl.calc();
+  expect(store.get().info).toBe('');
+  calcs[1].d.resolve(result()); await p2;
+});
