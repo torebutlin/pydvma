@@ -774,7 +774,8 @@ is `dev/2026-12-05-overlap-validation.md`.
 - **NaN η_lo/η_hi leave n_lo/n_hi NaN** beside a finite m interval; the
   n interval should come from what is finite, or say why it is missing.
 - **The near-limit caution misses a seed whose raw width over-reads.** At
-  m = 3, R = 30, 6 bins per width, 13 of 14 'statistical' seeds carry it;
+  m = 3, R = 30, 6 bins per width, 13 of 14 seeds with a variance m
+  ('statistical' or 'undecided') carry it;
   seed 5 reads a raw half-width of 6.11 bins with η 3.06× the truth and
   has none (non-strict xfail in `tests/test_overlap_acceptance.py`). A
   raw-width threshold high enough to catch it would also flag most
@@ -789,12 +790,54 @@ is `dev/2026-12-05-overlap-validation.md`.
   analysis range they read point (fraction 1.00). Pass `f_range`, or find a
   trusted top from the data.
 - **Run the zero-margin acceptance cases once on Windows or another
-  BLAS** (rows 6, 13, 16 and 19 of the report's synthetic table pass with
-  no margin; a seed could flip).
+  BLAS** (rows 6 and 13 of the report's synthetic table pass with no
+  margin; a seed could flip. Rows 16 and 19 were zero-margin before
+  round 2: 16's η is now a non-strict xfail, 19 now has 2 'statistical'
+  seeds against fewer than 15).
 - **`tests/test_overlap_acceptance.py` adds about 65 s** to every pytest
   run; mark it slow or cache its runs.
 - **Split `pydvma/overlap.py`** when plan 2 touches it: pooling and
   `evidence` are clean seams.
+
+Round 2 (2026-12-06, rulings R67–R77) acted on four of the report's
+proposals; the report's findings 1, 2, 4 and 22 give the counts.
+
+- ~~Finding 1(a): no 'statistical' band at the table top without a noise
+  reference.~~ **Done (R67):** such a band is 'noise' ("noise, no modes,
+  or a high overlap"); 38 line-bands and 7 pooled bands on the lab data.
+  Cost: on synthetic transfer data 3 of 30 seeds at m = 3, R = 10 read
+  'noise' (the transfer statistic reaches the table top by m ≈ 3).
+- ~~Finding 2(a): 'undecided' when the m interval reaches below
+  `SEPARATE_M`.~~ **Done (R68, R69).** At R = 10 most synthetic bands
+  with a variance m are now 'undecided'; the acceptance file counts
+  'statistical' or 'undecided' for its seed minimum (R74), so it no
+  longer bounds how often an R = 10 band is confidently 'statistical'
+  (each case prints the split).
+- ~~Finding 2(c): show M only within ×4.~~ **Done (R70,
+  `MASS_MAX_SPREAD`):** 98 of 132 instrument masses hidden.
+- ~~Finding 4(b): flag a kind between point and transfer.~~ **Done (R71,
+  `kind_undecided`):** 21 of 104 lines flagged, but only 2 of the 10
+  brake H11 lines (the other eight read 0.56–0.59), and most flagged
+  lines are transfer FRFs, so on these data it does not separate the two.
+- **Finding 1(b): the noise share from the correlation itself.** The drop
+  between lag 0 and the fitted curve extrapolated to lag 0 is the
+  uncorrelated part; gate on it as the time-record gate does. This would
+  catch the beam above 3 kHz (m ≈ 1, 1/n 28–90 Hz against a mode spacing
+  of ~300 Hz), which the table-top rule does not.
+- **Finding 2(b): wider averaging bands at small R** (octaves, or a fixed
+  bandwidth like Woodhouse & Langley's 1 kHz) when R < ~15, which would
+  narrow the m intervals that make most R = 10 bands 'undecided'.
+- **Findings 4(a) and 5: let the caller state the kind and the type**
+  (the app knows the drive channel), and suggest a transfer FRF's type
+  from the modal phase of its strongest peaks.
+- **The n route in 'separate' bands near a true m of about 1 (R77).** On
+  the canonical calibrated synthetic point FRF (n 0.1 /Hz, η 0.01,
+  M 3 kg) the masses the ×4 rule leaves are in 'separate' bands near
+  1000 Hz, where the peaks merge and the variance reads m below 0.5:
+  3–6 peaks are counted for about 23 modes, so n reads 0.13–0.26 of the
+  truth (Re⟨Y⟩ is fine, 0.7–1.5 of expected) and the mass reads low with
+  it. The same n is the band's density, so the fix is in n, not in hiding
+  the mass.
 
 ## Backlog — hardware, acquisition & the next PC session
 

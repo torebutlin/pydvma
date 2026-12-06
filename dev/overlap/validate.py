@@ -39,8 +39,13 @@ own fit (source 'file'). The peak fits (source 'peaks') are partly circular:
 the peaks fitted are the estimator's own counted peaks, their windows are
 five of its correlation half-widths, the width check rejects a fit wider than
 half that window, and only the bands it calls 'separate' or 'under-resolved'
-are fitted, so an unresolved band read as 'statistical' cannot show up as a
-miss. The report gives the two sources apart.
+are fitted, so an unresolved band read as 'statistical' or 'undecided' cannot
+show up as a miss. The report gives the two sources apart.
+
+Wherever the estimator's ``m``, ``n``, ``M`` or ``eta`` is compared with a
+reference, the bands with a variance ``m`` count: 'statistical' or
+'undecided' (``VARIANCE``; an 'undecided' band is a 'statistical' one whose
+16-84 % interval reaches below ``SEPARATE_M``, with the same values).
 
 The default range of ``estimate_overlap`` is also run on every line (no
 decay, no fit), for the datasets table. The lines whose kind the file name
@@ -130,8 +135,16 @@ WL_GUITAR_REY = {500: (0.0088, 0.0078), 1000: (0.0075, 0.0073), 2000: (0.0063, 0
 WL_GUITAR_Q = {250: (27, 100), 500: (40, 100), 1000: (45, 75), 2000: (30, 80), 4000: (25, 70)}
 WL_VIOLIN_REY = {500: 0.015, 1600: 0.04, 2500: 0.05, 4000: 0.015}   # Fig 5, the test violin
 
-REGIME_SHADE = {'separate': ('#9ab', 0.14, None), 'under-resolved': ('none', 1.0, '///'),
-                'empty': ('#888', 0.25, None), 'noise': ('#e8a33d', 0.30, None)}
+REGIME_SHADE = {'undecided': ('none', 1.0, '..'), 'separate': ('#9ab', 0.14, None),
+                'under-resolved': ('none', 1.0, '///'), 'empty': ('#888', 0.25, None),
+                'noise': ('#e8a33d', 0.30, None)}
+VARIANCE = ('statistical', 'undecided')
+"""The regimes whose bands carry a variance ``m`` (the same estimate; 'undecided'
+when its interval reaches below ``SEPARATE_M``): every comparison of ``m``, ``n``,
+``M`` or ``eta`` with a reference uses both."""
+TOP_NOISE = 'noise, no modes, or a high overlap'
+"""How the reason of a band read 'noise' at the top of the tables with no noise
+reference starts (``overlap._settle``)."""
 INK = '#222222'
 MAX_FIT_PHASE = 30.0
 FIT_HALF_WIDTHS = 5.0
@@ -600,7 +613,7 @@ def figure(fr, path):
     if pooled:
         shade_res, shade_line = pooled['res'], pooled['res'].pooled
     else:                                         # the line with the most measured bands
-        best = max(lines, key=lambda x: sum(r in ('statistical', 'separate', 'under-resolved')
+        best = max(lines, key=lambda x: sum(r in VARIANCE + ('separate', 'under-resolved')
                                             for r in x['res'].lines[0].regime))
         shade_res, shade_line = best['res'], best['res'].lines[0]
     for ax in axes:
@@ -634,7 +647,7 @@ def figure(fr, path):
         axes[1].plot(res.fc[trusted], L.eta_decay[trusted], 'o', mfc='none', color=c, ms=sz + 1,
                      alpha=a)
         axes[1].plot(res.fc, L.eta_fit, 'x', color=c, ms=sz + 1, alpha=a)
-        var = np.array([r == 'statistical' for r in L.regime])
+        var = np.isin(L.regime, VARIANCE)
         _whiskers(axes[2], res.fc, np.where(var, L.m_var, np.nan), L.m_var_lo, L.m_var_hi, c, 'o',
                   size=sz, alpha=a)
         axes[2].plot(res.fc, np.where(var, L.m_reim, np.nan), 'o', mfc='none', color=c,
@@ -656,7 +669,6 @@ def figure(fr, path):
         res, P = pooled['res'], pooled['res'].pooled
         with np.errstate(divide='ignore', invalid='ignore'):
             axes[0].plot(res.fc, 20 * np.log10(np.abs(P.Y_dir)), 's-', color=INK, ms=3, lw=1.2)
-            var = np.array([r == 'statistical' for r in P.regime])
             _whiskers(axes[1], res.fc, P.eta, P.eta_lo, P.eta_hi, INK, 's', size=5)
             _whiskers(axes[2], res.fc, P.m, P.m_lo, P.m_hi, INK, 's', size=5)
             _whiskers(axes[3], res.fc, 1 / P.n, 1 / P.n_hi, 1 / P.n_lo, INK, 's', size=5)
@@ -689,8 +701,9 @@ def figure(fr, path):
         handles.append(Line2D([], [], marker='s', ls='none', color=INK, label='pooled'))
     axes[1].legend(handles=handles, fontsize=6, loc='best', framealpha=0.7)
     shade = 'pooled' if pooled else (best['name'] if len(lines) > 1 else 'its')
-    axes[0].set_title(f"{fr['label']}: {len(lines)} line(s); shading: {shade} regimes "
-                      "(faint separate, hatched under-resolved, grey empty, amber noise)",
+    axes[0].set_title(f"{fr['label']}: {len(lines)} line(s); shading: {shade} regimes\n"
+                      "(dotted undecided, faint separate, hatched under-resolved, grey empty, "
+                      'amber noise)',
                       fontsize=8)
     fig.tight_layout()
     save_png(fig, path)
@@ -700,8 +713,8 @@ def figure_reference_a(rows, path):
     """eta / fitted 2*zeta against the fitted half-power width in bins, by regime."""
     import matplotlib.pyplot as plt
     fig, axes = plt.subplots(1, 2, figsize=(9, 3.8), sharey=True)
-    styles = {'statistical': ('o', '#1f77b4'), 'separate': ('s', '#2ca02c'),
-              'under-resolved': ('^', '#d62728')}
+    styles = {'statistical': ('o', '#1f77b4'), 'undecided': ('D', '#9467bd'),
+              'separate': ('s', '#2ca02c'), 'under-resolved': ('^', '#d62728')}
     for regime, (mk, c) in styles.items():
         sel = [r for r in rows if r['regime'] == regime]
         if not sel:
@@ -756,7 +769,7 @@ def figure_ensemble(files, path):
         res, P, ens = fr['pooled']['res'], fr['pooled']['res'].pooled, fr['pooled']['ensemble']
         with np.errstate(divide='ignore', invalid='ignore'):
             ratio = ens['across'] / ens['along']
-        stat = np.array([r == 'statistical' for r in P.regime])
+        stat = np.isin(P.regime, VARIANCE)
         line, = ax.plot(res.fc, ratio, '-', lw=0.8, alpha=0.7, label=fr['label'])
         ax.plot(res.fc[stat], ratio[stat], 'o', color=line.get_color(), ms=4)
         ax.plot(res.fc[~stat], ratio[~stat], 'o', mfc='none', color=line.get_color(), ms=4)
@@ -765,7 +778,7 @@ def figure_ensemble(files, path):
     ax.set_yscale('log')
     ax.set_xlabel('band centre (Hz)', fontsize=8)
     ax.set_ylabel('across-line relvar / along-f r', fontsize=8)
-    ax.set_title('filled: pooled band statistical; open: other regimes', fontsize=8)
+    ax.set_title('filled: pooled band statistical or undecided; open: other regimes', fontsize=8)
     ax.legend(fontsize=6, ncol=2)
     ax.tick_params(labelsize=7)
     fig.tight_layout()
@@ -787,7 +800,7 @@ def figure_instruments(files, path):
             c = plt.get_cmap('tab10')(k % 10)
             k += 1
             name = fr['label'] + (f" {x['name']}" if len(fr['lines']) > 1 else '')
-            ok = np.array([r in ('statistical', 'separate') for r in L.regime])
+            ok = np.isin(L.regime, VARIANCE + ('separate',))
             for ax, y in zip(axes.ravel(), (L.m, 1 / L.n, L.M, L.Y_dir.real)):
                 with np.errstate(divide='ignore', invalid='ignore'):
                     yy = np.where(ok, y, np.nan)
@@ -813,8 +826,8 @@ def figure_instruments(files, path):
     axes[1, 1].set_xlabel('frequency (Hz)', fontsize=8)
     axes[0, 0].legend(fontsize=5.5, ncol=2)
     axes[1, 1].legend(fontsize=6)
-    fig.suptitle("statistical and separate bands of the point lines; dashed: the paper's test "
-                 "violin", fontsize=8)
+    fig.suptitle("statistical, undecided and separate bands of the point lines; dashed: the "
+                 "paper's test violin", fontsize=8)
     fig.tight_layout()
     save_png(fig, path)
 
@@ -830,7 +843,7 @@ def figure_beam(fr, path):
                 label=f"{x['name']} ({L.kind}) peaks")
         selfit = L.fit_count > 0
         ax.plot(res.fc[selfit], 1 / L.n_fit[selfit], '+', ms=7, color=ax.lines[-1].get_color())
-        st = np.array([r == 'statistical' for r in L.regime])
+        st = np.isin(L.regime, VARIANCE)
         with np.errstate(divide='ignore', invalid='ignore'):
             ax.plot(res.fc[st], 1 / L.n[st], 'o', mfc='none', color=ax.lines[-1].get_color(),
                     ms=6)
@@ -847,7 +860,7 @@ def figure_beam(fr, path):
     ax.set_yscale('log')
     ax.set_xlabel('band centre (Hz)', fontsize=8)
     ax.set_ylabel('spacing 1/n (Hz)', fontsize=8)
-    ax.set_title('x: peak count; +: fitted modes; o: variance route (statistical bands)',
+    ax.set_title('x: peak count; +: fitted modes; o: variance route (statistical or undecided)',
                  fontsize=8)
     ax.legend(fontsize=6)
     ax.tick_params(labelsize=7)
@@ -881,16 +894,16 @@ def interval(v, lo, hi, digits=2):
 
 def regime_counts(L):
     """Counts of the regimes of a LineResult as 'st 3, sep 2, …'."""
-    short = {'statistical': 'st', 'separate': 'sep', 'under-resolved': 'ur', 'empty': 'emp',
-             'noise': 'noise'}
+    short = {'statistical': 'st', 'undecided': 'und', 'separate': 'sep', 'under-resolved': 'ur',
+             'empty': 'emp', 'noise': 'noise'}
     c = collections.Counter(L.regime)
     return ', '.join(f'{short[r]} {c[r]}' for r in ov.REGIMES if c[r]) or 'no bands'
 
 
 def merge_counts(Ls):
     """Regime counts summed over several LineResults."""
-    short = {'statistical': 'st', 'separate': 'sep', 'under-resolved': 'ur', 'empty': 'emp',
-             'noise': 'noise'}
+    short = {'statistical': 'st', 'undecided': 'und', 'separate': 'sep', 'under-resolved': 'ur',
+             'empty': 'emp', 'noise': 'noise'}
     c = collections.Counter(r for L in Ls for r in L.regime)
     return ', '.join(f'{short[r]} {c[r]}' for r in ov.REGIMES if c[r]) or 'no bands'
 
@@ -912,7 +925,8 @@ def section_datasets(files):
            'One row per file. Kind: the lines classed point / transfer, with the range of the '
            'point fraction (fraction of bins with Re Y > 0, after the type is resolved). Type: '
            "the measured-as types 'auto' resolved to. Regimes are summed over the lines' bands "
-           '(st statistical, sep separate, ur under-resolved, emp empty). "Default" is '
+           '(st statistical, und undecided, sep separate, ur under-resolved, emp empty). '
+           '"Default" is '
            "`estimate_overlap`'s own `f_range`; \"analysis\" is the range this report uses "
            '(below).', '',
            '| label | lines | Δf (Hz) | kind (fraction) | type | time record | analysis range (Hz) '
@@ -947,6 +961,71 @@ def section_datasets(files):
     return out
 
 
+def section_rules(files):
+    """What the table-top noise rule, 'undecided', the mass spread and the kind flag did."""
+    top = ov.load_tables()['m_grid'][-1]
+    out = ["## Table-top noise, 'undecided', hidden masses and an undecided kind", '',
+           'Counted over the analysis-range run of every line, then over the pooled bands. '
+           "Table-top noise: a band that would be 'statistical' but whose variance reads a "
+           f'lower bound at the top of the tables ({top:g}) on a line with no time record and '
+           f"no usable coherence, now 'noise' (reason \"{TOP_NOISE}: ...\"). Other noise: "
+           "the time-record or coherence gate. 'undecided': a 'statistical' band whose "
+           f'16–84 % m interval reaches below {ov.SEPARATE_M:g}. Mass hidden: a band whose '
+           f'mass interval is wider than ×{ov.MASS_MAX_SPREAD:g} or open at an end.', '',
+           '| group | line-bands | table-top noise | other noise | statistical | undecided '
+           '| mass shown | mass hidden |', '|---|---|---|---|---|---|---|---|']
+    tally = collections.defaultdict(collections.Counter)
+    for fr in files:
+        for x in fr['lines']:
+            L = x['res'].lines[0]
+            for g in (_group(fr['label']), 'all'):
+                c = tally[g]
+                for k, regime in enumerate(L.regime):
+                    c['bands'] += 1
+                    top = regime == 'noise' and TOP_NOISE in L.reason[k]
+                    c['top'] += top
+                    c['other noise'] += regime == 'noise' and not top
+                    c[regime] += 1
+                    c['shown'] += bool(np.isfinite(L.M[k]))
+                    c['hidden'] += 'mass not shown' in L.reason[k]
+                    c['caution'] += (regime in VARIANCE
+                                     and 'near the resolution limit' in L.reason[k])
+    for g in ('4C6', '3C6', 'beam', 'brake', 'instruments', 'ruler', 'all'):
+        c = tally.get(g)
+        if c:
+            out.append(f"| {g} | {c['bands']} | {c['top']} | {c['other noise']} | "
+                       f"{c['statistical']} | {c['undecided']} | {c['shown']} | {c['hidden']} |")
+    c_all, c_ins = tally['all'], tally['instruments']
+    out += ['', "The caution near the resolution limit (raw half-width under `HW_GEN` bins) is "
+            f"on {c_all['caution']} of the {c_all['statistical'] + c_all['undecided']} "
+            "line-bands with a variance m ('statistical' or 'undecided'); in the instrument "
+            f"files on {c_ins['caution']} of {c_ins['statistical'] + c_ins['undecided']}."]
+    pooled = [fr for fr in files if fr['pooled']]
+    if pooled:
+        out += ['', 'Pooled bands:', '',
+                '| ensemble | bands | table-top noise | statistical | undecided | mass shown '
+                '| mass hidden | lines kind undecided |', '|---|---|---|---|---|---|---|---|']
+        for fr in pooled:
+            res, P = fr['pooled']['res'], fr['pooled']['res'].pooled
+            top = [fc for fc, r, why in zip(res.fc, P.regime, P.reason)
+                   if r == 'noise' and TOP_NOISE in why]
+            out.append(f"| {fr['label']} | {res.fc.size} | {len(top)}"
+                       + (f" ({', '.join(f'{fc:.0f}' for fc in top)} Hz)" if top else '')
+                       + f" | {sum(r == 'statistical' for r in P.regime)} | "
+                       f"{sum(r == 'undecided' for r in P.regime)} | "
+                       f'{int(np.isfinite(P.M).sum())} | '
+                       f"{sum('mass not shown' in why for why in P.reason)} | "
+                       f"{sum(bool(L.kind_undecided) for L in res.lines)}/{len(res.lines)} |")
+    flagged = [(fr['label'], x['name'], x['res'].lines[0]) for fr in files for x in fr['lines']
+               if x['res'].lines[0].kind_undecided]
+    out += ['', f'Lines with `kind_undecided` (read as transfer with a point fraction of at '
+            f'least {ov.KIND_UNDECIDED_FRACTION:g} or at most {1 - ov.KIND_UNDECIDED_FRACTION:.1f}'
+            f'): {len(flagged)} of {sum(len(fr["lines"]) for fr in files)}'
+            + (': ' + '; '.join(f'{a} {b} {L.kind_fraction:.2f}' for a, b, L in flagged)
+               if flagged else '') + '.', '']
+    return out
+
+
 def reference_a_rows(files):
     """One row per (line, band) holding fitted modes: η against fitted 2ζ."""
     rows = []
@@ -956,7 +1035,7 @@ def reference_a_rows(files):
             for k in range(res.fc.size):
                 if not (L.fit_count[k] > 0 and np.isfinite(L.eta_fit[k]) and np.isfinite(L.eta[k])):
                     continue
-                if L.regime[k] not in ('statistical', 'separate', 'under-resolved'):
+                if L.regime[k] not in VARIANCE + ('separate', 'under-resolved'):
                     continue
                 rows.append({'label': fr['label'], 'name': x['name'], 'fc': res.fc[k],
                              'regime': L.regime[k], 'eta': L.eta[k], 'eta_fit': L.eta_fit[k],
@@ -1006,8 +1085,8 @@ def section_reference_a(files, rows, fig):
            f'window is fp ± {FIT_HALF_WIDTHS:g}·w, w being its correlation half-width; the '
            'width check rejects a fit whose half-power half-width exceeds half that window; '
            "and only the bands it calls 'separate' or 'under-resolved' get fits, so a band it "
-           "wrongly reads as 'statistical' cannot appear here as a miss. The two sources are "
-           'given apart first; the tables after them pool both.', '']
+           "wrongly reads as 'statistical' or 'undecided' cannot appear here as a miss. The two "
+           'sources are given apart first; the tables after them pool both.', '']
     fit_tot = collections.Counter()
     for fr in files:
         for x in fr['lines']:
@@ -1057,12 +1136,12 @@ def section_reference_a(files, rows, fig):
     def group(r):
         return _group(r['label'])
     for g in ('4C6', '3C6', 'beam', 'brake', 'instruments', 'ruler', 'all'):
-        for regime in ('statistical', 'separate', 'statistical + separate', 'under-resolved'):
+        both = 'statistical, undecided + separate'
+        for regime in ('statistical', 'undecided', 'separate', both, 'under-resolved'):
             sel = [r for r in rows if (g == 'all' or group(r) == g)
-                   and (r['regime'] == regime or (regime == 'statistical + separate'
-                                                  and r['regime'] in ('statistical', 'separate')))]
-            if not sel or (regime == 'statistical + separate'
-                           and not any(r['regime'] == 'statistical' for r in sel)):
+                   and (r['regime'] == regime or (regime == both and r['regime'] in
+                                                  VARIANCE + ('separate',)))]
+            if not sel or (regime == both and not any(r['regime'] in VARIANCE for r in sel)):
                 continue
             rat = [r['ratio'] for r in sel]
             out.append(f'| {g} | {regime} | {len(sel)} | {_pct(rat)} | {_share(rat, 1.5)} | '
@@ -1074,7 +1153,7 @@ def section_reference_a(files, rows, fig):
     edges = [0, 1.5, 3, 6, 9, 20, 1e9]
     for a, b in zip(edges[:-1], edges[1:]):
         inbin = [r for r in rows if a <= r['fit_bins'] < b]
-        for regime in ('under-resolved', 'separate', 'statistical'):
+        for regime in ('under-resolved', 'separate', 'undecided', 'statistical'):
             sel = [r for r in inbin if r['regime'] == regime]
             if not sel:
                 continue
@@ -1083,13 +1162,15 @@ def section_reference_a(files, rows, fig):
                        f"{', '.join(f'{k} {n}' for k, n in src.items())} | "
                        f"{_pct([r['ratio'] for r in sel])} | "
                        f"{_share([r['ratio'] for r in sel], 1.5)} |")
-    out += ['', "'Statistical' bands get no peak fits (the brief fits 'separate' and "
-            "'under-resolved' bands only), so their η is checked against the band decay "
+    out += ['', "'Statistical' and 'undecided' bands get no peak fits (the brief fits "
+            "'separate' and 'under-resolved' bands only), so their η is checked against the "
+            'band decay '
             '(route 5, trusted bands only), which is independent of the correlation width:', '',
             '| group | regime | bands | ratio η/η_decay | within 1.5× | within 2× |',
             '|---|---|---|---|---|---|']
     for g in ('4C6', '3C6', 'beam', 'brake', 'instruments', 'ruler', 'all'):
-        for regime in ('statistical', 'separate'):
+        for regime in ('statistical', 'undecided', 'statistical or undecided', 'separate'):
+            take = VARIANCE if regime == 'statistical or undecided' else (regime,)
             rat = []
             for fr in files:
                 if g != 'all' and _group(fr['label']) != g:
@@ -1097,7 +1178,7 @@ def section_reference_a(files, rows, fig):
                 for x in fr['lines']:
                     L = x['res'].lines[0]
                     for k in range(L.eta.size):
-                        if (L.regime[k] == regime and L.eta_decay_trusted[k]
+                        if (L.regime[k] in take and L.eta_decay_trusted[k]
                                 and np.isfinite(L.eta[k]) and L.eta_decay[k] > 0):
                             rat.append(L.eta[k] / L.eta_decay[k])
             if rat:
@@ -1117,7 +1198,8 @@ def section_reference_b(files, fig):
     out = ['## Reference B: each line against pooled, and the ensemble check', '',
            'For each ensemble file: per band, the pooled regime and m (16–84 % interval; ≥ a '
            "lower bound), the lines' own m (median and 16–84 % over the lines with an m), how "
-           "many lines are 'statistical', and the ensemble ratio: the across-line relative "
+           "many lines carry a variance m ('statistical' or 'undecided'), and the ensemble "
+           'ratio: the across-line relative '
            'variance at fixed frequency, band-averaged (Re Y for a point FRF, |Y|² for a '
            "transfer FRF, variance over lines with ddof = 1), over the median of the lines' "
            'along-frequency r. Ergodicity, which the method rests on, predicts a ratio near 1. '
@@ -1137,7 +1219,8 @@ def section_reference_b(files, fig):
                 f"so the pooled run forced frf_kind='{p['kind']}'.") if p['forced'] else ''
         out += [f"### {fr['label']} ({n} lines, {P.kind})", '',
                 f"Pooled regimes: {regime_counts(P)}.{note}", '',
-                '| band (Hz) | pooled regime | pooled m | lines m, median (16–84 %) | lines st | '
+                '| band (Hz) | pooled regime | pooled m | lines m, median (16–84 %) | '
+                'lines st or und | '
                 'pooled η | lines η, median | ratio across/along |', '|---|---|---|---|---|---|---|---|']
         for k in range(res.fc.size):
             if P.regime[k] in ('empty',) and not np.isfinite(ens['across'][k]):
@@ -1147,11 +1230,12 @@ def section_reference_b(files, fig):
             lm = lm[np.isfinite(lm)]
             lms = (f'{np.median(lm):.2g} ({np.percentile(lm, 16):.2g}–{np.percentile(lm, 84):.2g})'
                    + (f', {lb} ≥' if lb else '') if lm.size else '–')
-            st = sum(L.regime[k] == 'statistical' for L in res.lines)
+            st = sum(L.regime[k] in VARIANCE for L in res.lines)
             with np.errstate(divide='ignore', invalid='ignore'):
                 ratio = ens['across'][k] / ens['along'][k]
-            if P.regime[k] == 'statistical':
-                stat_bands.append((fr['label'], res.fc[k], ratio, P.m[k], bool(P.m_lower_bound[k])))
+            if P.regime[k] in VARIANCE:
+                stat_bands.append((fr['label'], res.fc[k], P.regime[k], ratio, P.m[k],
+                                   bool(P.m_lower_bound[k])))
             le = np.array([L.eta[k] for L in res.lines])
             le = le[np.isfinite(le)]
             out.append(f'| {res.fc[k]:.0f} | {P.regime[k]} | {interval(P.m[k], P.m_lo[k], P.m_hi[k])} '
@@ -1159,10 +1243,13 @@ def section_reference_b(files, fig):
                        f"{fmt(float(np.median(le)), 2) if le.size else '–'} | {fmt(ratio, 2)} |")
         out.append('')
     if stat_bands:
-        out += ["Every pooled 'statistical' band, with its ensemble ratio and pooled m:", '',
-                '| ensemble | band (Hz) | pooled m | ratio across/along |', '|---|---|---|---|']
-        for label, fc, ratio, m, lb in stat_bands:
-            out.append(f"| {label} | {fc:.0f} | {'≥ ' if lb else ''}{fmt(m, 2)} | {fmt(ratio, 2)} |")
+        out += ["Every pooled 'statistical' or 'undecided' band, with its ensemble ratio and "
+                'pooled m:', '',
+                '| ensemble | band (Hz) | pooled regime | pooled m | ratio across/along |',
+                '|---|---|---|---|---|']
+        for label, fc, regime, ratio, m, lb in stat_bands:
+            out.append(f"| {label} | {fc:.0f} | {regime} | {'≥ ' if lb else ''}{fmt(m, 2)} | "
+                       f'{fmt(ratio, 2)} |')
         out.append('')
     out += [f'![ensemble ratio]({fig})', '']
     return out
@@ -1310,7 +1397,7 @@ def section_brake(files):
                 for k in np.flatnonzero(above):
                     regimes[L.regime[k]] += 1
                     why = L.reason[k]
-                    if L.regime[k] == 'statistical':
+                    if L.regime[k] in VARIANCE:
                         why = ('m at the table top (≥ 30)' if L.m[k] >= 29.9 or (
                             L.m_lower_bound[k] and np.isinf(L.m_hi[k]) and L.m[k] >= 29.9)
                             else f'm {L.m[k]:.2g}')
@@ -1366,7 +1453,8 @@ def section_wl(files):
         tally = collections.Counter()
         for k, fc in enumerate(res.fc):
             nom = min(WL_VIOLIN, key=lambda f: abs(math.log(f / fc)))
-            if abs(math.log(nom / fc)) > 0.05 or L.regime[k] not in ('statistical', 'separate'):
+            if (abs(math.log(nom / fc)) > 0.05
+                    or L.regime[k] not in VARIANCE + ('separate',)):
                 continue
             m6, sp7, m8, rng = WL_VIOLIN[nom]
             with np.errstate(divide='ignore', invalid='ignore'):
@@ -1408,7 +1496,7 @@ def section_wl(files):
                 '|---|---|---|---|---|---|---|---|---|']
         tally = collections.Counter()
         for k, fc in enumerate(res.fc):
-            if L.regime[k] not in ('statistical', 'separate') or not 400 <= fc <= 4200:
+            if L.regime[k] not in VARIANCE + ('separate',) or not 400 <= fc <= 4200:
                 continue
             lo_ = _interp_log({f: v[0] if v[0] < v[1] else v[1] for f, v in WL_GUITAR_REY.items()}, fc)
             hi_ = _interp_log({f: max(v) for f, v in WL_GUITAR_REY.items()}, fc)
@@ -1435,7 +1523,8 @@ def section_wl(files):
 def section_instruments(files, fig):
     """Instrument admittances and the ruler against Woodhouse & Langley (2012)."""
     out = ['## Instrument admittances and the ruler', '',
-           "Point lines only, 'statistical' and 'separate' bands. The files carry no unit "
+           "Point lines only, 'statistical', 'undecided' and 'separate' bands (and "
+           "'under-resolved' in the tables). The files carry no unit "
            'string; the calibrated admittances (file name marks them calibrated) are read as '
            "(m/s)/N for the mass. Columns: regime, η, m [16–84 %], spacing 1/n (Hz), "
            'M (kg) [16–84 %], Re⟨Y⟩ ((m/s)/N).', '']
@@ -1454,7 +1543,7 @@ def section_instruments(files, fig):
                     '| band (Hz) | regime | η | m | 1/n (Hz) | M (kg) | Re⟨Y⟩ |',
                     '|---|---|---|---|---|---|---|']
             for k in range(res.fc.size):
-                if L.regime[k] not in ('statistical', 'separate', 'under-resolved'):
+                if L.regime[k] not in VARIANCE + ('separate', 'under-resolved'):
                     continue
                 with np.errstate(divide='ignore', invalid='ignore'):
                     sp = interval(1 / L.n[k], 1 / L.n_hi[k], 1 / L.n_lo[k])
@@ -1466,7 +1555,7 @@ def section_instruments(files, fig):
             out.append('')
 
     def open_below(selected):
-        n_st = n_open = 0
+        n_var = n_und = n_open = 0
         for fr in files:
             if not selected(fr['label']):
                 continue
@@ -1474,12 +1563,14 @@ def section_instruments(files, fig):
                 L = x['res'].lines[0]
                 if L.kind != 'point':
                     continue
-                st = np.array([r == 'statistical' for r in L.regime])
-                n_st += int(st.sum())
-                n_open += int(np.sum(st & (L.m_lo == 0)))
-        return f'{n_open}/{n_st}'
-    out += ["'Statistical' bands whose m interval is open below the tables' grid (m_lo = 0, "
-            'shown as 0): '
+                var = np.isin(L.regime, VARIANCE)
+                n_var += int(var.sum())
+                n_und += int(np.sum(np.asarray(L.regime) == 'undecided'))
+                n_open += int(np.sum(var & (L.m_lo == 0)))
+        return f"{n_und}/{n_var} 'undecided' ({n_open} open below the grid, m_lo = 0)"
+    out += ["Bands with a variance m ('statistical' or 'undecided') that are 'undecided' (the "
+            f"interval reaches below {ov.SEPARATE_M:g}), and of them those open below the "
+            "tables' grid (shown as 0): "
             f"instrument and ruler point lines {open_below(lambda s: any(w in s for w in INSTRUMENTS) or 'ruler' in s)}; "
             f'every point line of every file {open_below(lambda s: True)}.', '']
     out += section_wl(files)
@@ -1736,7 +1827,8 @@ def main(argv=None):
             f'- Run time: {t_run:.0f} s for all files (estimates, fits, pooling), this machine.',
             '']
     out += section_datasets(files)
-    out += ['', '## Synthetic acceptance (Task 11, quoted)', '']
+    out += [''] + section_rules(files)
+    out += ['## Synthetic acceptance (Task 11, quoted)', '']
     out += hand('synthetic', kept, '(quoted by hand)')
     out += section_reference_a(files, a_rows, f'{rel}/overlap-reference-a.png')
     out += section_reference_b(files, f'{rel}/overlap-ensemble.png')
