@@ -121,6 +121,7 @@ test('overlapInputs gathers the visible TF lines in tray order, labelled as the 
   expect(inputs.lines.map((l) => l.color)).toEqual([colorOf(A, 1), colorOf(A, 2), colorOf(B, 1)]);
   expect(inputs.leftOut).toEqual([]);
   expect(inputs.fallbackType).toBe('acc');
+  expect(inputs.fitMatrix).toBeNull();
   expect(inputs.lines[0].freq).toEqual(f64([0, 1, 2]));
   expect(inputs.lines[0].coherence).toEqual(f64([0.9, 0.9, 0.9]));
   expect(inputs.lines.every((l) => l.unit === null && l.fitColumn === null)).toBe(true);
@@ -180,6 +181,7 @@ test('a fitted line carries its column of the model, and the fit goes with it', 
   const inputs = actions.overlapInputs();
   expect(inputs.lines.map((l) => l.fitColumn)).toEqual([null, null, 0]);
   expect(inputs.fallbackType).toBe('vel');
+  expect(inputs.fitMatrix).toEqual(M);
 
   await actions.calcOverlap(DEFAULT_OVERLAP_SETTINGS, inputs);
   const p = calls.find((c) => c.op === 'calc_overlap')!.payload;
@@ -220,6 +222,17 @@ test('overlapEvidence sends the same payload plus the band and line', async () =
   expect(ev.m).toBe(1.5);
   expect(ev.lowerBound).toBe(true);
   expect(Array.from(ev.rho)).toEqual([1, 0.5]);
+});
+
+test('overlapEvidence sends the matrix snapshotted with the inputs, not the store\'s current one', async () => {
+  const { actions, modal, calls, B } = await loaded();
+  const M = real([1, 6], [80, 0.02, 1, 0, 0, 0]);
+  modal.seedFromMatrix(M, [{ setId: B, chIn: 0, nChannels: 2, nCols: 1, chans: null }], 'vel');
+  const inputs = actions.overlapInputs();
+  modal.seedFromMatrix(real([1, 6], [99, 0.5, 1, 0, 0, 0]), [{ setId: B, chIn: 0, nChannels: 2, nCols: 1, chans: null }], 'vel');
+  await actions.overlapEvidence(DEFAULT_OVERLAP_SETTINGS, inputs, 0, 0);
+  const p = calls.at(-1)!.payload;
+  expect(Array.from((p.fit as { M: { data: Float64Array } }).M.data)).toEqual([80, 0.02, 1, 0, 0, 0]);
 });
 
 test('engine errors propagate to the caller', async () => {

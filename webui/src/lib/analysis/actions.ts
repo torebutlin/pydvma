@@ -4153,7 +4153,8 @@ export function createActions(engine: EngineStore, selection: Selection, setting
    * The overlap tool's lines: every visible TF line (legend state on or
    * fade) of the working sets, in tray order, as the TF view shows it — its
    * legend label (`set · out/in`) and colour, the column calibrated with the
-   * factor the plot uses (`tfLineFactor`, as the modal fit sends it), its
+   * factor the plot uses (`tfLineFactor`, as the modal fit sends it; the
+   * x(iω) display power is not applied, as for the fit), its
    * displayed unit (`plot/model.ts` `tfLineUnit`), and its coherence.
    *
    * A line on a non-uniform frequency axis (a BLA estimate keeps only its
@@ -4167,7 +4168,8 @@ export function createActions(engine: EngineStore, selection: Selection, setting
    *
    * `fitColumn` is the line's column of the modal model when there is one
    * with modes (`fitColumnFor`); `fallbackType` is the model's measurement
-   * type, the Fit card's.
+   * type, the Fit card's. `fitMatrix` is the model's matrix at this moment,
+   * kept with the lines so a result and its evidence use the same model.
    */
   function overlapInputs(): OverlapInputs {
     const cur = modal?.get();
@@ -4216,17 +4218,21 @@ export function createActions(engine: EngineStore, selection: Selection, setting
         });
       }
     }
-    return { lines, leftOut, fallbackType: cur?.mt ?? 'acc' };
+    return {
+      lines, leftOut, fallbackType: cur?.mt ?? 'acc',
+      fitMatrix: targets.length ? (cur?.matrix ?? null) : null,
+    };
   }
 
   /**
    * The overlap estimate of `inputs` (`calc_overlap`), decoded. Boots the
-   * engine first; the modal model goes with the lines it fits. Errors
+   * engine first; the modal model goes with the lines it fits (the matrix
+   * snapshotted in `inputs`). Errors
    * propagate to the caller (the overlap controller reports them).
    */
   async function calcOverlap(s: OverlapSettings, inputs: OverlapInputs): Promise<OverlapResult> {
     await engine.boot();
-    const payload = overlapPayload(inputs.lines, s, inputs.fallbackType, modal?.get().matrix ?? null);
+    const payload = overlapPayload(inputs.lines, s, inputs.fallbackType, inputs.fitMatrix);
     return decodeOverlapResult(await engine.enqueue('calc_overlap', payload));
   }
 
@@ -4240,7 +4246,7 @@ export function createActions(engine: EngineStore, selection: Selection, setting
     s: OverlapSettings, inputs: OverlapInputs, band: number, line: number | 'pooled',
   ): Promise<OverlapEvidence> {
     await engine.boot();
-    const payload = overlapPayload(inputs.lines, s, inputs.fallbackType, modal?.get().matrix ?? null);
+    const payload = overlapPayload(inputs.lines, s, inputs.fallbackType, inputs.fitMatrix);
     return decodeEvidence(await engine.enqueue('calc_overlap_evidence', { ...payload, band, line }));
   }
 

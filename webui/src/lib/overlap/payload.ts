@@ -45,7 +45,10 @@ export interface OverlapLineInput {
   label: string;
   color: string;
   freq: Float64Array;
-  /** The complex TF, interleaved re/im, calibrated as displayed. */
+  /**
+   * The complex TF, interleaved re/im, calibrated as displayed; the x(iω)
+   * display power is not applied (as for the modal fit).
+   */
   tf: Float64Array;
   coherence: Float64Array | null;
   /** The displayed unit, e.g. `(m/s²)/N`, or null when the line has none. */
@@ -66,6 +69,12 @@ export interface OverlapInputs {
   leftOut: string[];
   /** The measurement type 'auto' falls back to: the modal fit's. */
   fallbackType: 'acc' | 'vel' | 'dsp';
+  /**
+   * The modal model's matrix when `fitColumn`s were taken from it, else
+   * null: snapshotted with the lines, so a result and its evidence are
+   * computed against the same model.
+   */
+  fitMatrix: MarshalledArray | null;
 }
 
 /**
