@@ -113,16 +113,16 @@ def synthetic_frf(n, eta, f_range, df, *, spacing='wl', shapes='gaussian',
     by the complex mobility on that axis in (m/s)/N, as two arrays.
 
     Args:
-        n: mean modal density in modes per Hz.
-        eta: loss factor (2 zeta), common to every mode.
-        f_range: ``(f_lo, f_hi)`` in Hz of the returned axis.
-        df: frequency step in Hz.
-        spacing: one of ``SPACINGS``.
-        shapes: one of ``SHAPES``.
-        kind: ``'point'`` or ``'transfer'``.
-        mass: total mass, in kg.
-        margin: fraction of the range added each side for out-of-band modes.
-        rng: a ``numpy.random.Generator``, or None for a fresh one.
+        n (float): mean modal density in modes per Hz.
+        eta (float): loss factor (2 zeta), common to every mode.
+        f_range (tuple): ``(f_lo, f_hi)`` in Hz of the returned axis.
+        df (float): frequency step in Hz.
+        spacing (str): one of ``SPACINGS``.
+        shapes (str): one of ``SHAPES``.
+        kind (str): ``'point'`` or ``'transfer'``.
+        mass (float): total mass, in kg.
+        margin (float): fraction of the range added each side for out-of-band modes.
+        rng (numpy.random.Generator or None): a ``numpy.random.Generator``, or None for a fresh one.
     """
     rng = np.random.default_rng() if rng is None else rng
     f_lo, f_hi = f_range

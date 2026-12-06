@@ -991,7 +991,7 @@ def looks_like_impulse(force) -> bool:
     or all-non-finite one.
 
     Args:
-        force: the force record, one value per sample.
+        force (array_like): the force record, one value per sample.
     """
     x = np.asarray(force, dtype=float).ravel()
     e = np.sort(x[np.isfinite(x)] ** 2)[::-1]
@@ -1013,8 +1013,8 @@ def line_mobility(result, line: int):
     (``'pooled'`` included) or for a result without its inputs.
 
     Args:
-        result: an ``OverlapResult`` from ``estimate_overlap``.
-        line: the line's index in ``result.lines``.
+        result (OverlapResult): an ``OverlapResult`` from ``estimate_overlap``.
+        line (int): the line's index in ``result.lines``.
     """
     if result._inputs is None:
         raise ValueError("line_mobility needs a result from estimate_overlap")
@@ -1595,20 +1595,20 @@ def estimate_overlap(tf_data, channel=0, *, measurement_type='acc', frf_kind='au
     Returns an ``OverlapResult``.
 
     Args:
-        tf_data: a TfData, one ``(TfData, channel)`` tuple, or a list of ``(TfData, channel)`` lines (a bare TfData in the list takes ``channel``).
-        channel: the TfData column, when ``tf_data`` is one TfData; a column of it, from 0.
-        measurement_type: what the FRF measures, 'acc', 'vel' or 'dsp'; 'auto' takes the type a point FRF suggests (``suggest_measurement_type``) on the bins outside 'noise' bands, else ``fallback_type`` (a transfer FRF suggests none, and with ``frf_kind='transfer'`` no suggestion is taken).
-        fallback_type: the type 'auto' resolves to when the FRF suggests none, 'acc', 'vel' or 'dsp' (the app passes its Fit card's setting); unused unless ``measurement_type`` is 'auto'.
-        frf_kind: 'auto' to detect point or transfer, or 'point' or 'transfer' to force it; only 'auto' flags a line ``kind_undecided``.
-        bands: 'octave' or 'third-octave'.
-        f_range: ``(f_lo, f_hi)`` in Hz, ``f_lo < f_hi``, holding at least one whole band, or None for the default: from the lower edge of the lowest band of the ``bands`` ladder that holds at least ``MIN_BAND_BINS`` bins (from the first positive bin when none does) up to ``0.45*fs``, fs = 2*f[-1]; with several lines, the bins are counted on the finest line's axis (the smallest step) and the top is the largest of the lines' ``0.45*fs``. The per-band gates then judge each band's resolution, so the lowest bands of the default range often read 'empty' or 'under-resolved'.
-        spacing: natural-frequency spacing model of the tables, one of 'wl', 'random' or 'even'.
-        alpha: kurtosis of the mode shapes; 3 for Gaussian shapes. It must be finite and above 1 for 'wl' and 'even' spacing (above 0 for 'random'), where the tables' rescaling ``alpha_scale`` is positive.
-        band_decay: True to also fill ``eta_decay`` and ``eta_decay_trusted`` from the band decay of each line's impulse response (``analysis.calculate_damping_by_band``), a cross-check on the other routes; with ``pooled`` the pooled value in a band is the median of the lines' trusted values there.
-        pooled: True to also pool the lines into ``OverlapResult.pooled``; they must be of one kind and on one frequency axis.
-        modal_data: a ModalData fitted to the same structure, or None. It is a reference only and never changes the headline values: ``n_fit``, ``eta_fit`` and ``fit_count`` are filled in the bands it spans (``f_lo`` at least its lowest ``fn`` and ``f_hi`` at most its highest), whatever their regime; fitted modes in a band stop it being 'empty' for too few peaks; and ``alpha_fit`` with its interval reports the mode-shape kurtosis the fit suggests, which is never used in place of ``alpha``.
-        modal_channel: the fit's channel to read, or None for each line's own ``channel``; or a list or tuple aligned with the lines, each entry an int (that line's column of the fit) or None (the fit does not cover that line: no fitted modes for it).
-        time_data: the time record the TF was computed from: a TimeData for every line, a list of TimeData (or None) aligned with the lines, or None for no noise gate from a time record. Pass it only for an impulse test (see ``looks_like_impulse``) whose TF is one frame over the whole record: the noise floor is taken from the response's last DECAY_TAIL_FRACTION of the record, which is noise only after an impulse has decayed (a noise-excited record's tail is response), and it is scaled to the whole record's DFT, which a TF averaged over frames is not. The tail's linear trend (offset and slope) is removed first, so a DC-coupled channel's offset or a settling drift does not count as noise.
+        tf_data (TfData or list): a TfData, one ``(TfData, channel)`` tuple, or a list of ``(TfData, channel)`` lines (a bare TfData in the list takes ``channel``).
+        channel (int): the TfData column, when ``tf_data`` is one TfData; a column of it, from 0.
+        measurement_type (str): what the FRF measures, 'acc', 'vel' or 'dsp'; 'auto' takes the type a point FRF suggests (``suggest_measurement_type``) on the bins outside 'noise' bands, else ``fallback_type`` (a transfer FRF suggests none, and with ``frf_kind='transfer'`` no suggestion is taken).
+        fallback_type (str): the type 'auto' resolves to when the FRF suggests none, 'acc', 'vel' or 'dsp' (the app passes its Fit card's setting); unused unless ``measurement_type`` is 'auto'.
+        frf_kind (str): 'auto' to detect point or transfer, or 'point' or 'transfer' to force it; only 'auto' flags a line ``kind_undecided``.
+        bands (str): 'octave' or 'third-octave'.
+        f_range (tuple or None): ``(f_lo, f_hi)`` in Hz, ``f_lo < f_hi``, holding at least one whole band, or None for the default: from the lower edge of the lowest band of the ``bands`` ladder that holds at least ``MIN_BAND_BINS`` bins (from the first positive bin when none does) up to ``0.45*fs``, fs = 2*f[-1]; with several lines, the bins are counted on the finest line's axis (the smallest step) and the top is the largest of the lines' ``0.45*fs``. The per-band gates then judge each band's resolution, so the lowest bands of the default range often read 'empty' or 'under-resolved'.
+        spacing (str): natural-frequency spacing model of the tables, one of 'wl', 'random' or 'even'.
+        alpha (float): kurtosis of the mode shapes; 3 for Gaussian shapes. It must be finite and above 1 for 'wl' and 'even' spacing (above 0 for 'random'), where the tables' rescaling ``alpha_scale`` is positive.
+        band_decay (bool): True to also fill ``eta_decay`` and ``eta_decay_trusted`` from the band decay of each line's impulse response (``analysis.calculate_damping_by_band``), a cross-check on the other routes; with ``pooled`` the pooled value in a band is the median of the lines' trusted values there.
+        pooled (bool): True to also pool the lines into ``OverlapResult.pooled``; they must be of one kind and on one frequency axis.
+        modal_data (ModalData or None): a ModalData fitted to the same structure, or None. It is a reference only and never changes the headline values: ``n_fit``, ``eta_fit`` and ``fit_count`` are filled in the bands it spans (``f_lo`` at least its lowest ``fn`` and ``f_hi`` at most its highest), whatever their regime; fitted modes in a band stop it being 'empty' for too few peaks; and ``alpha_fit`` with its interval reports the mode-shape kurtosis the fit suggests, which is never used in place of ``alpha``.
+        modal_channel (int, list or None): the fit's channel to read, or None for each line's own ``channel``; or a list or tuple aligned with the lines, each entry an int (that line's column of the fit) or None (the fit does not cover that line: no fitted modes for it).
+        time_data (TimeData, list or None): the time record the TF was computed from: a TimeData for every line, a list of TimeData (or None) aligned with the lines, or None for no noise gate from a time record. Pass it only for an impulse test (see ``looks_like_impulse``) whose TF is one frame over the whole record: the noise floor is taken from the response's last DECAY_TAIL_FRACTION of the record, which is noise only after an impulse has decayed (a noise-excited record's tail is response), and it is scaled to the whole record's DFT, which a TF averaged over frames is not. The tail's linear trend (offset and slope) is removed first, so a DC-coupled channel's offset or a settling drift does not count as noise.
 
     Raises:
         ValueError: an unknown ``measurement_type``, ``fallback_type``,
