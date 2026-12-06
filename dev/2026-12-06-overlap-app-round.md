@@ -290,9 +290,6 @@ asked for a test, the test was seen failing first.
   a measured default request (the timing test gained that step), and this
   section replaces the stale list of deferred minors.
 
-Unchanged: when a first pooled result lands with the evidence view open,
-two evidence loads are still made (the first is dropped), as before.
-
 ### Triage of the deferred minors
 
 The reviewer folded Task 5's minors into T9-e and Task 8's into T9-c.
@@ -324,7 +321,8 @@ Dropped:
   nesting is `PlotSurface`'s.
 - T7-f, a double-click's first click also selects a band: harmless, and the
   double-click still resets the zoom.
-- T9-d, `EvidencePlot` copies the axes markup: already the shared-axes TODO.
+- T9-d, two evidence loads when a first pooled result lands with the view
+  open: sequence-guarded (the first is dropped) and the second is a cache hit.
 - T9-f, `correlationCaption` could print "NaN bins": fixed before the review.
 - T9-h, tests not seen failing first: a note on how earlier work was done,
   with nothing left to change.
