@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  figureStamp, overlapChartFigure, overlapEvidenceFigure, overlapStackFigure, STACK_CHARTS, WHISKER_PX,
+  overlapChartFigure, overlapEvidenceFigure, overlapStackFigure, STACK_CHARTS, WHISKER_PX,
 } from '../../src/lib/export/overlapFigure';
 import { printFigureSvg, type PrintFigureInput } from '../../src/lib/export/printFigure';
 import { FIGURE_FONT_METRICS } from '../../src/lib/export/fonts/figureFontMetrics';
@@ -215,12 +215,6 @@ describe('overlapEvidenceFigure', () => {
       const f = overlapEvidenceFigure(p, e, NaN, NaN, 160) as PrintFigureInput;
       expect(() => printFigureSvg(f)).not.toThrow();
     }
-  });
-});
-
-describe('figureStamp', () => {
-  it('is YYYY-MM-DD_HHMM in local time', () => {
-    expect(figureStamp(new Date(2026, 11, 6, 9, 5))).toBe('2026-12-06_0905');
   });
 });
 

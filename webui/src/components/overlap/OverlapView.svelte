@@ -24,8 +24,9 @@
    * Saves (with `onsavefile`): each chart that draws axes has a save button
    * in its header (`overlap-save-<chartId>`) and each evidence panel one
    * (`overlap-save-evidence-<panel>`); they write print figures
-   * (`lib/export/overlapFigure.ts`) as the damping panel's charts do, one file
-   * per format ticked in the Export stage (`figureOptions`), named
+   * (`lib/export/overlapFigure.ts`) through the damping panel's flow
+   * (`saveFigureFiles` in `lib/export/figureSave.ts`), one file per format
+   * ticked in the Export stage (`figureOptions`), named
    * `overlap-<chartId>_<stamp>` and `overlap-evidence-<panel>-band<k>_<stamp>`.
    * The view's header holds `overlap-save-csv`, the band table
    * (`overlapCsv`) as `overlap-bands_<stamp>.csv`. The header's Save Figure
@@ -39,13 +40,8 @@
   import { fmtHz, REGIME_FILL, REGIME_NAMES, readoutLine } from '../../lib/overlap/format';
   import { stepBand, type EvidencePanel } from '../../lib/overlap/evidence';
   import { overlapCsv } from '../../lib/overlap/csv';
-  import { figureBytes } from '../../lib/export/figure';
-  import {
-    figureFormats, figureNotes, figureOptions, figureSaveError, type FigureFormat,
-  } from '../../lib/export/figureSave';
-  import { printFigureSvg, type PrintFigureInput } from '../../lib/export/printFigure';
-  import { figureStamp, overlapChartFigure, overlapEvidenceFigure } from '../../lib/export/overlapFigure';
-  import { get } from 'svelte/store';
+  import { saveCsvFile, saveFigureFiles } from '../../lib/export/figureSave';
+  import { overlapChartFigure, overlapEvidenceFigure } from '../../lib/export/overlapFigure';
   import type { OverlapResult, Regime } from '../../lib/overlap/types';
   import OverlapChart from './OverlapChart.svelte';
   import OverlapEvidence from './OverlapEvidence.svelte';
@@ -170,49 +166,16 @@
   const evExpected = $derived(selBand !== null && result && readLineData
     ? readLineData.n[selBand] * (result.fHi[selBand] - result.fLo[selBand]) : NaN);
 
-  // ---- saves: the damping panel's flow (DampingPanel.saveChart) ----
+  // ---- saves: the damping panel's flow, shared in lib/export/figureSave.ts ----
   let saving = $state(false);
+  const toast = (m: string, l: 'success' | 'error' | 'info') => notify?.(m, l);
 
-  /**
-   * Lay out `build(widthMm)` with the Export stage's choices and deliver one
-   * file per ticked format as `<stem>_<stamp>.<format>`; `what` names the save
-   * in an error. The figure is built before the first await, so a change on
-   * screen while a file is written cannot change it.
-   */
-  async function saveFigureFiles(stem: string, what: string,
-    build: (widthMm: number) => PrintFigureInput | null): Promise<void> {
+  /** Run one save with the buttons disabled until it is done. */
+  async function guarded(run: (save: NonNullable<typeof onsavefile>) => Promise<void>): Promise<void> {
     if (saving || !onsavefile) return;
-    const opts = get(figureOptions);
-    const formats = figureFormats(opts);
-    if (formats.length === 0) {
-      notify?.('Pick at least one figure format (PNG or PDF) in the Export stage.', 'info');
-      return;
-    }
     saving = true;
-    const saved: string[] = [];
-    const written: FigureFormat[] = [];
-    let failing: FigureFormat | null = null;
     try {
-      const input = build(opts.widthMm);
-      if (!input) { notify?.('Nothing to save in this chart yet.', 'info'); return; }
-      const fig = printFigureSvg(input);
-      const stampNow = figureStamp(new Date());
-      for (const format of formats) {
-        failing = format;
-        const name = `${stem}_${stampNow}.${format}`;
-        const where = await onsavefile(name, await figureBytes(fig, format, opts.bg));
-        if (where === null) break;   // the user cancelled the save: skip the rest
-        saved.push(where ?? name);
-        written.push(format);
-      }
-      if (saved.length) {
-        const notes = figureNotes(fig, written);
-        notify?.(`Saved ${saved.join(' and ')}${notes.grown ? `, ${notes.grown}` : ''}`, 'success');
-        if (notes.glyphs) notify?.(notes.glyphs, 'info');
-      }
-    } catch (e) {
-      // A PDF failing after its PNG was written still says the PNG was saved.
-      notify?.(figureSaveError(what, saved, failing, e), 'error');
+      await run(onsavefile);
     } finally {
       saving = false;
     }
@@ -221,29 +184,22 @@
   function saveChart(id: ChartId): void {
     const r = result, inp = inputs, mode = ov.etaMode, focus = ov.focus;
     if (!r || !inp) return;
-    void saveFigureFiles(`overlap-${id}`, 'Chart save', (w) => overlapChartFigure(id, r, inp, mode, focus, w));
+    void guarded((onsavefile) => saveFigureFiles({ stem: `overlap-${id}`, what: 'Chart save', onsavefile, notify: toast,
+      build: (w) => overlapChartFigure(id, r, inp, mode, focus, w) }));
   }
 
   function saveEvidence(panel: EvidencePanel): void {
     const e = ov.evidence, k = selBand;
     if (!e || k === null || !readLineData) return;
     const eta = readLineData.eta[k], expected = evExpected, pooled = readLine === 'pooled';
-    void saveFigureFiles(`overlap-evidence-${panel}-band${k}`, 'Evidence save',
-      (w) => overlapEvidenceFigure(panel, e, eta, expected, w, pooled));
+    void guarded((onsavefile) => saveFigureFiles({ stem: `overlap-evidence-${panel}-band${k}`, what: 'Evidence save',
+      onsavefile, notify: toast, build: (w) => overlapEvidenceFigure(panel, e, eta, expected, w, pooled) }));
   }
 
-  async function saveCsv(): Promise<void> {
-    if (!result || saving || !onsavefile) return;
-    saving = true;
-    try {
-      const name = `overlap-bands_${figureStamp(new Date())}.csv`;
-      const where = await onsavefile(name, new TextEncoder().encode(overlapCsv(result)));
-      if (where !== null) notify?.(`Saved ${where ?? name}`, 'success');
-    } catch (e) {
-      notify?.(`CSV save failed: ${e instanceof Error ? e.message : e}`, 'error');
-    } finally {
-      saving = false;
-    }
+  function saveCsv(): void {
+    const r = result;
+    if (!r) return;
+    void guarded((onsavefile) => saveCsvFile({ stem: 'overlap-bands', csv: () => overlapCsv(r), onsavefile, notify: toast }));
   }
 </script>
 

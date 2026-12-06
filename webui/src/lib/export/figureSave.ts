@@ -1,14 +1,16 @@
 // figureSave.ts — what Save Figure writes, shared by the top bar's Save Figure
-// and the Export stage card (both run App's `saveFigure`).
+// and the Export stage card (both run App's `saveFigure`), and the per-chart
+// saves of the damping panel and the overlap view (`saveFigureFiles`,
+// `saveCsvFile`).
 //
 // The choices (PNG / PDF, background, width) live in a store rather than in the
 // Export card: the card unmounts whenever another stage is active, and the
 // top bar's button must save with what the card last showed. The naming rules
 // are pure functions so they carry the unit tests.
-import { writable } from 'svelte/store';
-import type { BackgroundMode } from './figure';
+import { get, writable } from 'svelte/store';
+import { figureBytes, type BackgroundMode } from './figure';
 import { missingGlyphs } from './figureFont';
-import type { PrintFigure } from './printFigure';
+import { printFigureSvg, type PrintFigure, type PrintFigureInput } from './printFigure';
 
 /** A figure file format. */
 export type FigureFormat = 'png' | 'pdf';
@@ -84,11 +86,15 @@ export function figureSaveError(
 /** The extensions a figure name may carry; the served Save dialog keeps either as typed. */
 export const FIGURE_EXTENSIONS = ['.png', '.pdf'];
 
+/** The time stamp in saved file names: `YYYY-MM-DD_HHMM`, local time. */
+export function figureStamp(now: Date): string {
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${now.getFullYear()}-${p(now.getMonth() + 1)}-${p(now.getDate())}_${p(now.getHours())}${p(now.getMinutes())}`;
+}
+
 /** Default figure name: pydvma_figure_YYYY-MM-DD_HHMM (no extension). */
 export function defaultFigureName(now: Date): string {
-  const p = (n: number) => String(n).padStart(2, '0');
-  const stamp = `${now.getFullYear()}-${p(now.getMonth() + 1)}-${p(now.getDate())}_${p(now.getHours())}${p(now.getMinutes())}`;
-  return `pydvma_figure_${stamp}`;
+  return `pydvma_figure_${figureStamp(now)}`;
 }
 
 /** The ticked formats, PNG first (empty when neither is ticked). */
@@ -120,4 +126,96 @@ export function figureTargets(
   const typed = /\.(png|pdf)$/i.exec(name);
   if (typed) return [{ name, format: typed[1].toLowerCase() as FigureFormat }];
   return formats.map((format) => ({ name: `${name}.${format}`, format }));
+}
+
+/**
+ * Where a chart's save goes: writes `bytes` as `name` and resolves to where it
+ * went, null when the user cancelled, or nothing (the file is then named by
+ * `name`). The app's is the working folder or a download (`App.saveDampingFile`).
+ */
+export type SaveFileFn = (name: string, bytes: Uint8Array) => Promise<string | null | void>;
+
+/** A toast. */
+export type NotifyFn = (message: string, level: 'success' | 'error' | 'info') => void;
+
+/** One chart's figure save (`saveFigureFiles`). */
+export interface FigureFilesSave {
+  /** File name stem: the files are `<stem>_<figureStamp>.<format>`. */
+  stem: string;
+  /** What the save is called in an error toast ('Chart save' gives 'Chart save failed: …'). */
+  what: string;
+  /** The figure at a printed width in mm (already clamped), or null when the chart has nothing to save. */
+  build: (widthMm: number) => PrintFigureInput | null | undefined;
+  onsavefile: SaveFileFn;
+  notify: NotifyFn;
+  /** The figure choices (default: the session's `figureOptions`). */
+  options?: FigureOptions;
+  /** The clock for the stamp (default: now). */
+  now?: Date;
+  /** The file writer (default: `figureBytes`). */
+  render?: (fig: PrintFigure, format: FigureFormat, bg: BackgroundMode) => Promise<Uint8Array>;
+}
+
+/**
+ * Save one chart as a figure with the Export stage's choices, as the damping
+ * panel and the overlap view do: one file per ticked format, named
+ * `<stem>_<stamp>.<format>`, built at the clamped printed width before the
+ * first await (a change on screen while a file is written cannot change it).
+ *
+ * Toasts: no format ticked or nothing to save → an info toast and no file; a
+ * cancelled save stops the rest silently; else 'Saved <where> and <where>',
+ * with the grown-layout note (`figureNotes`) and, for a PDF, the
+ * missing-glyph note. A failure names what was already written
+ * (`figureSaveError`).
+ */
+export async function saveFigureFiles(t: FigureFilesSave): Promise<void> {
+  const opts = t.options ?? get(figureOptions);
+  const formats = figureFormats(opts);
+  if (formats.length === 0) {
+    t.notify('Pick at least one figure format (PNG or PDF) in the Export stage.', 'info');
+    return;
+  }
+  const render = t.render ?? figureBytes;
+  const saved: string[] = [];
+  const written: FigureFormat[] = [];
+  let failing: FigureFormat | null = null;
+  try {
+    const input = t.build(clampFigureWidth(opts.widthMm));
+    if (!input) { t.notify('Nothing to save in this chart yet.', 'info'); return; }
+    const fig = printFigureSvg(input);
+    const stamp = figureStamp(t.now ?? new Date());
+    for (const format of formats) {
+      failing = format;
+      const name = `${t.stem}_${stamp}.${format}`;
+      const where = await t.onsavefile(name, await render(fig, format, opts.bg));
+      if (where === null) break;   // the user cancelled the save: skip the rest
+      saved.push(where ?? name);
+      written.push(format);
+    }
+    if (saved.length) {
+      const notes = figureNotes(fig, written);
+      t.notify(`Saved ${saved.join(' and ')}${notes.grown ? `, ${notes.grown}` : ''}`, 'success');
+      if (notes.glyphs) t.notify(notes.glyphs, 'info');
+    }
+  } catch (e) {
+    // A PDF failing after its PNG was written still says the PNG was saved.
+    t.notify(figureSaveError(t.what, saved, failing, e), 'error');
+  }
+}
+
+/**
+ * Save a table as `<stem>_<figureStamp>.csv` (`csv()` is called inside the
+ * save, so a failure to build it is reported too): 'Saved <where>' on
+ * success, nothing on a cancel, 'CSV save failed: <reason>' on an error.
+ */
+export async function saveCsvFile(t: {
+  stem: string; csv: () => string; onsavefile: SaveFileFn; notify: NotifyFn; now?: Date;
+}): Promise<void> {
+  try {
+    const name = `${t.stem}_${figureStamp(t.now ?? new Date())}.csv`;
+    const where = await t.onsavefile(name, new TextEncoder().encode(t.csv()));
+    if (where !== null) t.notify(`Saved ${where ?? name}`, 'success');
+  } catch (e) {
+    t.notify(`CSV save failed: ${e instanceof Error ? e.message : e}`, 'error');
+  }
 }

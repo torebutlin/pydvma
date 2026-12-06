@@ -59,15 +59,6 @@ const NO_COLOR = '#66708a';
 const BAND_PX = 0.75;
 const BAND_OPACITY = 0.6;
 
-/**
- * The file-name stamp of a saved chart or table: `YYYY-MM-DD_HHMM` in local
- * time (the damping panel's).
- */
-export function figureStamp(now: Date): string {
-  const p = (n: number) => String(n).padStart(2, '0');
-  return `${now.getFullYear()}-${p(now.getMonth() + 1)}-${p(now.getDate())}_${p(now.getHours())}${p(now.getMinutes())}`;
-}
-
 const line = (x: ArrayLike<number>, y: ArrayLike<number>, color: string, width: number,
   o: Partial<PlotLine> = {}): PlotLine => ({ x, y, color, opacity: 1, width, dashed: false, yAxis: 'left', ...o });
 

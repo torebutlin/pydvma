@@ -18,7 +18,7 @@ async function loadViaFallback(page: Page, path: string): Promise<void> {
 
 const CHARTS = ['mobility', 'eta', 'm', 'spacing', 'mass'] as const;
 
-/** The file name stamp of an overlap save (`figureStamp`). */
+/** The file name stamp of an overlap save (`figureStamp` in lib/export/figureSave.ts). */
 const STAMP = String.raw`\d{4}-\d\d-\d\d_\d{4}`;
 
 /**

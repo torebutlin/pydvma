@@ -29,7 +29,9 @@
    * stage's `figureOptions`) with a legend inside the axes, writing one file
    * per ticked format. The on-screen SVG is not exported. The band table
    * saves as CSV. Delivery goes through the same workdir-or-download path as
-   * Save Figure (the `onsavefile` prop).
+   * Save Figure (the `onsavefile` prop); the flow and its toasts are
+   * `saveFigureFiles` / `saveCsvFile` in `lib/export/figureSave.ts`, shared
+   * with the overlap view.
    *
    * The panel never talks to the engine: control commits update the damping
    * store then call `onrefit`, and the actions layer pushes decoded results
@@ -42,15 +44,11 @@
   import { LINE_PALETTE } from '../lib/stores/selection';
   import { axisTicks, axisLabel, monoMeasure, type AxisQuantity } from '../lib/plot/ticks';
   import { CHROME } from '../lib/plot/chrome';
-  import { figureBytes } from '../lib/export/figure';
-  import { figureFormats, figureNotes, figureOptions, figureSaveError, clampFigureWidth, type FigureFormat }
-    from '../lib/export/figureSave';
-  import { printFigureSvg } from '../lib/export/printFigure';
+  import { saveCsvFile, saveFigureFiles } from '../lib/export/figureSave';
   import {
     dampingDecayFigure, dampingEdcFigure, dampingSpectrumFigure, decayDomain, edcDomain,
     fmtThreshold, normaliseSlice, spectrumDomain,
   } from '../lib/export/dampingFigure';
-  import { get } from 'svelte/store';
   import {
     seriesExtent, padDomain, polylinePoints, pxX, pxY, markerIndices,
     type MiniDomain,
@@ -162,49 +160,19 @@
     onrefit();
   }
 
-  // ---- per-chart save (round-7c) ----
-  const stamp = () => {
-    const d = new Date();
-    const p = (n: number) => String(n).padStart(2, '0');
-    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}`;
-  };
+  // ---- per-chart save (round-7c): the shared flow in lib/export/figureSave.ts ----
   let saving = $state(false);
   async function saveChart(id: DampingChart) {
     if (saving) return;
-    const opts = get(figureOptions);
-    const formats = figureFormats(opts);
-    if (formats.length === 0) {
-      notify('Pick at least one figure format (PNG or PDF) in the Export stage.', 'info');
-      return;
-    }
+    const peaks = dmp.peaks, bands = dmp.bands;
     saving = true;
-    const saved: string[] = [];
-    const written: FigureFormat[] = [];
-    let failing: FigureFormat | null = null;
     try {
-      const width = clampFigureWidth(opts.widthMm);
-      const input = id === 'spectrum' ? (dmp.peaks && dampingSpectrumFigure(dmp.peaks, width))
-        : id === 'decay' ? (dmp.peaks && dampingDecayFigure(dmp.peaks, width))
-        : (dmp.bands && dampingEdcFigure(dmp.bands, width));
-      if (!input) { notify('Nothing to save in this chart yet.', 'info'); return; }
-      const fig = printFigureSvg(input);
-      const stampNow = stamp();
-      for (const format of formats) {
-        failing = format;
-        const name = `damping-${id}_${stampNow}.${format}`;
-        const where = await onsavefile(name, await figureBytes(fig, format, opts.bg));
-        if (where === null) break;   // the user cancelled the save: skip the rest
-        saved.push(where ?? name);
-        written.push(format);
-      }
-      if (saved.length) {
-        const notes = figureNotes(fig, written);
-        notify(`Saved ${saved.join(' and ')}${notes.grown ? `, ${notes.grown}` : ''}`, 'success');
-        if (notes.glyphs) notify(notes.glyphs, 'info');
-      }
-    } catch (e) {
-      // A PDF failing after its PNG was written still says the PNG was saved.
-      notify(figureSaveError('Chart save', saved, failing, e), 'error');
+      await saveFigureFiles({
+        stem: `damping-${id}`, what: 'Chart save', onsavefile, notify,
+        build: (width) => id === 'spectrum' ? (peaks && dampingSpectrumFigure(peaks, width))
+          : id === 'decay' ? (peaks && dampingDecayFigure(peaks, width))
+          : (bands && dampingEdcFigure(bands, width)),
+      });
     } finally {
       saving = false;
     }
@@ -217,14 +185,11 @@
     return f ? bandFlagReason(f, m, dmp.bands?.rangeDb?.[i] ?? NaN) : undefined;
   };
   async function saveBandsCsv() {
-    if (!dmp.bands || saving) return;
+    const bands = dmp.bands;
+    if (!bands || saving) return;
     saving = true;
     try {
-      const name = `damping-bands_${stamp()}.csv`;
-      const where = await onsavefile(name, new TextEncoder().encode(dampingBandsCsv(dmp.bands)));
-      if (where !== null) notify(`Saved ${where ?? name}`, 'success');
-    } catch (e) {
-      notify(`CSV save failed: ${e instanceof Error ? e.message : e}`, 'error');
+      await saveCsvFile({ stem: 'damping-bands', csv: () => dampingBandsCsv(bands), onsavefile, notify });
     } finally {
       saving = false;
     }
