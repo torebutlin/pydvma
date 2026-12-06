@@ -58,3 +58,8 @@ dev/example_data/
 # projects, plus the overlap validation's label -> file key. Kept for
 # records and debugging; never committed (see dev/local/local-paths.md).
 dev/local/
+
+# Local measurement data used to test the overlap tool and the 4C6 fixes.
+# Some file and folder names carry people's names; never committed.
+data/lab data/
+data/4c6_examples_problems/
