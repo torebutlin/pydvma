@@ -15,7 +15,9 @@
    * The readout (`overlap-readout`): the selected band's numbers
    * (`readoutLine`), its reason, the line it reads with ‹ › to step through
    * the lines (and 'pooled' when the result has a pooled line), and the
-   * `overlap-show-evidence` button. Before any result the region says what
+   * `overlap-show-evidence` button. The evidence view (`OverlapEvidence`)
+   * opens between the charts and the readout, so the readout stays in sight
+   * while the charts shrink and scroll. Before any result the region says what
    * Calc does. The charts fill the region's width and share its height,
    * scrolling when it is short.
    */
@@ -24,9 +26,11 @@
   import {
     bandSpans, chartSeries, chartXDomain, CHART_IDS, type ChartId, type EtaMode,
   } from '../../lib/overlap/charts';
-  import { REGIME_FILL, REGIME_NAMES, readoutLine } from '../../lib/overlap/format';
+  import { fmtHz, REGIME_FILL, REGIME_NAMES, readoutLine } from '../../lib/overlap/format';
+  import { stepBand } from '../../lib/overlap/evidence';
   import type { OverlapResult, Regime } from '../../lib/overlap/types';
   import OverlapChart from './OverlapChart.svelte';
+  import OverlapEvidence from './OverlapEvidence.svelte';
   import Segmented from '../Segmented.svelte';
   import { untrack } from 'svelte';
 
@@ -99,7 +103,12 @@
   $effect(() => {
     if (!result) return;
     const has = result.pooled !== null;
-    if (has && !hadPooled) overlap.setFocus('pooled');
+    if (has && !hadPooled) {
+      overlap.setFocus('pooled');
+      // A kept selection follows the shading, so the readout and the evidence do too.
+      const sel = overlap.get().selected;
+      if (sel) overlap.select({ band: sel.band, line: 'pooled' });
+    }
     hadPooled = has;
   });
 
@@ -120,8 +129,28 @@
 
   function showEvidence(): void {
     overlap.openEvidence(true);
-    void controller.loadEvidence();
   }
+
+  // While the evidence view is open, the selected band's evidence is loaded
+  // whenever the band or line changes (the store clears it then) and on opening.
+  // (`evidenceKey` is a string, so the effect reruns only when it really changes,
+  // not on every store update.)
+  const evidenceKey = $derived(ov.evidenceOpen && ov.selected ? `${ov.selected.band}:${ov.selected.line}` : '');
+  $effect(() => {
+    if (evidenceKey === '') return;
+    untrack(() => { if (overlap.get().evidence === null) void controller.loadEvidence(); });
+  });
+
+  /** The evidence view's ‹ ›: the neighbouring band, same line, evidence reloaded. */
+  function stepEvidence(dir: -1 | 1): void {
+    if (!result || !ov.selected) return;
+    const band = stepBand(result, ov.selected.band, dir);
+    if (band === ov.selected.band) return;
+    overlap.select({ band, line: ov.selected.line });
+  }
+
+  const evExpected = $derived(selBand !== null && result && readLineData
+    ? readLineData.n[selBand] * (result.fHi[selBand] - result.fLo[selBand]) : NaN);
 </script>
 
 <div class="ov-view" data-testid="overlap-view">
@@ -162,6 +191,15 @@
         {/if}
       {/each}
     </div>
+
+    {#if ov.evidenceOpen && selBand !== null}
+      <OverlapEvidence evidence={ov.evidence} busy={ov.evidenceBusy} error={ov.evidenceError}
+        title="{fmtHz(result.fc[selBand])} · line: {readLineData?.label ?? ''}"
+        eta={readLineData ? readLineData.eta[selBand] : NaN} expected={evExpected}
+        pooled={readLine === 'pooled'} atFirst={selBand === 0} atLast={selBand === result.fc.length - 1}
+        onprev={() => stepEvidence(-1)} onnext={() => stepEvidence(1)}
+        onclose={() => overlap.openEvidence(false)} />
+    {/if}
 
     <div class="ov-readout" data-testid="overlap-readout">
       <div class="ro-main">

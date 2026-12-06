@@ -60,10 +60,37 @@ test.describe('@engine', () => {
     // Click a band that is neither empty nor noise.
     const target = page.locator(
       '[data-testid="overlap-band"][data-regime="separate"], [data-testid="overlap-band"][data-regime="statistical"], [data-testid="overlap-band"][data-regime="undecided"]');
+    // force: the bands sit in a transparent pointer layer that Playwright's hit test reads as covered.
     await target.first().click({ force: true });
     const readout = page.getByTestId('overlap-readout');
     await expect(readout).toContainText('Hz');
     await expect(readout).toContainText(/statistical|undecided|separate peaks|under-resolved/);
+
+    // The evidence view opens below the charts; the readout stays in view beside it.
+    await page.setViewportSize({ width: 1024, height: 768 });
+    await page.getByTestId('overlap-show-evidence').click();
+    await expect(page.getByTestId('overlap-evidence')).toBeVisible({ timeout: 60_000 });
+    for (const panel of ['correlation', 'curve', 'peaks']) {
+      await expect(page.getByTestId(`overlap-evidence-${panel}`)).toBeVisible({ timeout: 60_000 });
+    }
+    await expect(page.getByTestId('overlap-evidence-peaks')).toContainText(/peaks/);
+    await expect(readout).toBeInViewport();
+
+    // Step to the low end: an 'empty' band shows its reason in place of the panels.
+    const prev = page.getByTestId('overlap-evidence-prev');
+    const reason = page.getByTestId('overlap-evidence-reason');
+    for (let i = 0; i < 30 && !(await reason.isVisible()); i++) {
+      if (await prev.isDisabled()) break;
+      await prev.click();
+      await expect(page.getByTestId('overlap-evidence-busy')).toHaveCount(0, { timeout: 60_000 });
+    }
+    await expect(reason).toBeVisible();
+    await expect(reason).not.toHaveText('');
+    await expect(page.getByTestId('overlap-evidence-correlation')).toHaveCount(0);
+    await expect(prev).toBeEnabled();
+    await expect(page.getByTestId('overlap-evidence-next')).toBeEnabled();
+    await page.getByTestId('overlap-evidence-close').click();
+    await expect(page.getByTestId('overlap-evidence')).toHaveCount(0);
 
     // Kind -> transfer recomputes live; a transfer line has no mass.
     await page.getByTestId('overlap-kind').selectOption('transfer');
@@ -81,7 +108,7 @@ test.describe('@engine', () => {
     await expect(stage).toBeEnabled();
     await stage.click();
 
-    // Warm the engine boot out of the measurement: the first Calc pays it.
+    // The first Calc pays the engine boot.
     const t0 = Date.now();
     await page.getByTestId('overlap-calc').click();
     for (const id of CHARTS) {
@@ -90,13 +117,38 @@ test.describe('@engine', () => {
     await expect(page.getByTestId('overlap-band').first()).toBeAttached();
     console.log(`OVERLAP_TIMING first Calc (includes engine boot): ${Date.now() - t0} ms`);
 
-    // Second Calc on a warm engine: force a recompute by changing the kind.
+    // A repeat Calc on the warm engine, nothing changed: the engine answers an
+    // identical request from its one-entry cache, so this is the cache-hit time.
+    // The Calc button is replaced by Stop while it runs and is back when the new result has landed.
+    const t2 = Date.now();
+    await page.getByTestId('overlap-calc').click();
+    await expect(page.getByTestId('overlap-calc')).toBeVisible({ timeout: 200_000 });
+    await expect(page.getByTestId('overlap-band').first()).toBeAttached();
+    console.log(`OVERLAP_TIMING repeat Calc, identical request (engine cache hit): ${Date.now() - t2} ms`);
+
+    // A real recompute on the point path: another band set is a changed request
+    // (live recompute after its 300 ms debounce, which this figure includes).
+    // It has landed when the number of bands changes (octave has fewer than third-octave).
+    const bandCount = await page.getByTestId('overlap-band').count();
+    const t4 = Date.now();
+    await page.getByTestId('overlap-bands').selectOption('octave');
+    await expect(page.getByTestId('overlap-band')).not.toHaveCount(bandCount, { timeout: 200_000 });
+    await expect(page.getByTestId('overlap-calc')).toBeVisible({ timeout: 200_000 });
+    console.log(`OVERLAP_TIMING recompute, changed request (octave bands, point path, incl. 300 ms debounce): ${Date.now() - t4} ms`);
+
+    // Evidence open for one band (the engine's one-entry cache holds the result just computed).
+    await page.getByTestId('overlap-band').and(page.locator('[data-regime="separate"], [data-regime="statistical"], [data-regime="undecided"]'))
+      .first().click({ force: true });  // the bands sit in a transparent pointer layer
+    const t3 = Date.now();
+    await page.getByTestId('overlap-show-evidence').click();
+    await expect(page.getByTestId('overlap-evidence-correlation')).toBeVisible({ timeout: 200_000 });
+    console.log(`OVERLAP_TIMING evidence open (pyodide): ${Date.now() - t3} ms`);
+    await page.getByTestId('overlap-evidence-close').click();
+
+    // A recompute after a Kind change: the transfer path (no mass), not a second click on Calc.
     const t1 = Date.now();
     await page.getByTestId('overlap-kind').selectOption('transfer');
     await expect(page.getByTestId('overlap-chart-note-mass')).toBeVisible({ timeout: 200_000 });
     console.log(`OVERLAP_TIMING warm recompute (kind=transfer): ${Date.now() - t1} ms`);
-
-    // Evidence open: lands with Task 9's evidence view.
-    test.info().annotations.push({ type: 'skip-part', description: 'evidence-open timing waits for Task 9' });
   });
 });

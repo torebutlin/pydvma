@@ -10,32 +10,41 @@ timings and the findings recorded on the way.
 Measured with `webui/e2e/overlap.spec.ts` (the env-gated `timing` test),
 running the real in-browser pyodide engine. Machine: Apple M4 Pro, 48 GiB,
 macOS 27.2.1. Browser: the Playwright Chromium (chromium-1228, headless,
-`@playwright/test` 1.61.1). Wall time is from the click on Calc (or on the
-Kind change) until the five charts are visible.
+`@playwright/test` 1.61.1). Wall time is from the click on Calc (or on the changed control) until the new
+result is on screen.
 
-Budgets: 5 s for the beam-sized set under pyodide, 1 s for one line of about
-4500 bins, 1 s for one evidence open.
+Budgets (spec): under 5 s under pyodide for the 262 144-bin x 3-line set and
+under 1 s for one line of about 4500 bins; evidence for one band under 200 ms
+NATIVE. The spec sets no pyodide budget for evidence, so the pyodide evidence
+figure below is a measurement, not a comparison.
 
-| Case | Bins x lines | First Calc (includes engine boot) | Warm recompute (Kind: transfer) | Budget |
-|---|---|---|---|---|
-| committed fixture `overlap_point.dvma` | 4500 x 1 | 4866 ms | 836 ms | 1 s |
-| generated `overlap_big.dvma` | 262 144 x 3 | 5871 ms | 1372 ms | 5 s |
+| Case | Bins x lines | First Calc (includes engine boot) | Recompute, changed request (octave bands, incl. 300 ms debounce) | Repeat Calc, identical request (engine cache hit) | Evidence open (pyodide) | Budget |
+|---|---|---|---|---|---|---|
+| committed fixture `overlap_point.dvma` | 4500 x 1 | 4865 ms | 812 ms | 25 ms | 35 ms | 1 s |
+| generated `overlap_big.dvma` | 262 144 x 3 | 5862 ms | 1308 ms | 88 ms | 78 ms | 5 s |
+
+For reference, the earlier Kind-change recompute (the transfer path, which
+computes no mass, so it is cheaper than a point-path recompute would be in
+principle): 828 ms and 1347 ms for the two files.
 
 Notes:
 
 - The fixture has 4500 bins, not 4501 (`arange(0, 4500, 1.0)`, as specified);
   the "4501-bin" budget is about the size class.
-- The first Calc pays the engine boot (about 4 s here), so the warm
-  recompute is the figure to compare with the budgets. Both warm figures are
-  inside their budget. The warm figure is a live recompute after a Kind
-  change, which re-runs the engine call but takes the transfer path (no
-  mass), not a second click on Calc; one run each, not averaged.
+- The first Calc pays the engine boot (about 4 s here), so the later figures
+  are the ones to compare with the budgets. The figure to compare is the
+  recompute for a changed request: both files are inside their budget.
+- A second click on Calc with nothing changed is a cache hit: the engine keeps
+  the last result and answers an identical request in tens of milliseconds, so
+  that column measures the cache, not the estimate. The recompute column is
+  the honest compute time; it includes the live-recompute debounce of 300 ms.
+- The evidence open is also a cache hit here (it follows a Calc of the same
+  request); a restarted engine would recompute first. One run each, not
+  averaged.
 - The big file was generated with
   `python dev/overlap/make_app_fixtures.py --big <dir outside the repo>`
   (11.7 MB). The test asserts the charts and a band appear, not that all
   three lines are visible.
-- Evidence open (1 s budget): not measured; it waits for the evidence view
-  (Task 9).
 
 ## Findings
 

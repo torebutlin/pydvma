@@ -5,9 +5,11 @@ set named ``synthetic point``: a synthetic point mobility with n = 0.02
 modes per Hz, loss factor 0.02 and mass 2 kg (seed 7), on a 1 Hz axis up
 to 4500 Hz, unit ``(m/s)/N``.
 
-With ``--big DIR`` the script also writes ``DIR/overlap_big.dvma``: three
-point lines (seeds 1-3, same n and eta) on one 262 144-bin axis (df 0.2 Hz),
-for timing the engine. ``DIR`` must lie outside the repository.
+With ``--big DIR`` the script writes ONLY ``DIR/overlap_big.dvma`` (the
+committed fixture is left untouched, so the tree stays clean): three point
+lines (seeds 1-3, same n and eta) on one 262 144-bin axis (df 0.2 Hz), for
+timing the engine. ``DIR`` must lie outside the repository and is checked
+before anything is written.
 
 Usage: ``python dev/overlap/make_app_fixtures.py [--big DIR]``
 """
@@ -40,13 +42,8 @@ def _save(filename, name, f, columns):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument('--big', metavar='DIR', help='also write overlap_big.dvma here')
+    ap.add_argument('--big', metavar='DIR', help='write only overlap_big.dvma here (outside the repo)')
     args = ap.parse_args()
-
-    f, Y = synthetic_frf(N, ETA, (0, 4500), 1.0, mass=MASS,
-                         rng=np.random.default_rng(7))
-    out = os.path.join(REPO, 'webui', 'tests', 'fixtures', 'overlap_point.dvma')
-    _save(out, 'synthetic point', f, [Y])
 
     if args.big:
         big = os.path.abspath(args.big)
@@ -59,6 +56,12 @@ def main():
                                    rng=np.random.default_rng(seed))
             cols.append(Yb)
         _save(os.path.join(big, 'overlap_big.dvma'), 'synthetic point big', fb, cols)
+        return
+
+    f, Y = synthetic_frf(N, ETA, (0, 4500), 1.0, mass=MASS,
+                         rng=np.random.default_rng(7))
+    out = os.path.join(REPO, 'webui', 'tests', 'fixtures', 'overlap_point.dvma')
+    _save(out, 'synthetic point', f, [Y])
 
 
 if __name__ == '__main__':

@@ -1,0 +1,71 @@
+import { describe, it, expect } from 'vitest';
+import {
+  evidenceShown, correlationCaption, curveCaption, peaksCaption, stepBand, finiteExtent, padExtent,
+} from '../../src/lib/overlap/evidence';
+import type { OverlapEvidence, Regime } from '../../src/lib/overlap/types';
+import { makeLine, makeResult } from './helpers';
+
+function ev(over: Partial<OverlapEvidence> = {}): OverlapEvidence {
+  return {
+    lagsHz: new Float64Array(0), rho: new Float64Array(0), rhoFit: new Float64Array(0),
+    wHz: 3.14, hwBins: 12.4,
+    curve: { mGrid: new Float64Array(0), med: new Float64Array(0), lo: new Float64Array(0),
+      hi: new Float64Array(0), others: {} },
+    stat: 0.82, m: 0.9, mLo: 0.6, mHi: 1.4, lowerBound: false,
+    f: new Float64Array(0), magDb: new Float64Array(0), peaks: [1, 4, 9], fitFn: new Float64Array(0),
+    regime: 'statistical', reason: '', ...over,
+  };
+}
+
+describe('evidenceShown', () => {
+  it('is false only for empty and noise', () => {
+    const want: Record<Regime, boolean> = {
+      statistical: true, undecided: true, separate: true, 'under-resolved': true, empty: false, noise: false,
+    };
+    for (const [r, v] of Object.entries(want)) expect(evidenceShown(ev({ regime: r as Regime }))).toBe(v);
+  });
+});
+
+describe('captions', () => {
+  it('correlation, normal and under-resolved', () => {
+    expect(correlationCaption(ev(), 0.0098)).toBe('half-width 3.1 Hz = 12 bins → η 0.0098 (table-corrected)');
+    expect(correlationCaption(ev({ regime: 'under-resolved' }), 0.0098))
+      .toBe('half-width 3.1 Hz = 12 bins → η 0.0098 (raw)');
+  });
+  it('curve, normal and lower bound', () => {
+    expect(curveCaption(ev())).toBe('r 0.82 → m 0.90 (0.60–1.4)');
+    expect(curveCaption(ev({ lowerBound: true, m: 2.5 })))
+      .toBe('r 0.82 → m ≥ 2.5 (lower bound: r is on the flat part)');
+  });
+  it('curve with an open upper end', () => {
+    expect(curveCaption(ev({ mHi: Infinity }))).toBe('r 0.82 → m 0.90 (0.60–∞)');
+  });
+  it('peaks, with and without an expected count, and pooled', () => {
+    expect(peaksCaption(ev(), 3.4)).toBe('3 peaks counted, 3 expected at this m');
+    expect(peaksCaption(ev(), NaN)).toBe('3 peaks counted');
+    const p = peaksCaption(ev({ peaks: [] }), 3.4, true);
+    expect(p).toContain('per line');
+    expect(p).not.toContain('0 peaks');
+  });
+});
+
+describe('stepBand', () => {
+  const r = makeResult([makeLine(4)]);
+  it('moves and clamps at both ends', () => {
+    expect(stepBand(r, 1, 1)).toBe(2);
+    expect(stepBand(r, 1, -1)).toBe(0);
+    expect(stepBand(r, 0, -1)).toBe(0);
+    expect(stepBand(r, 3, 1)).toBe(3);
+  });
+});
+
+describe('extents', () => {
+  it('finiteExtent skips non-finite values', () => {
+    expect(finiteExtent(Float64Array.of(NaN, 2, -1), [Infinity, 5])).toEqual([-1, 5]);
+    expect(finiteExtent(Float64Array.of(NaN))).toBeNull();
+  });
+  it('padExtent widens, and gives a flat span a width', () => {
+    expect(padExtent([0, 10], 0.1)).toEqual([-1, 11]);
+    expect(padExtent([2, 2])).toEqual([1, 3]);
+  });
+});
