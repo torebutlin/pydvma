@@ -41,15 +41,19 @@ has a known answer.
 
 ## The card
 
-The card holds the controls; changing any of them recomputes after a short
-pause, and **Calc** runs it at once. **Stop** ends a long calculation.
+The card holds the controls. The first estimate waits for **Calc**; once
+there is a result, changing any control recomputes it after a short pause
+(**Calc** still runs it at once). Showing or hiding lines, a recomputed TF
+or a changed modal fit recomputes it too: after the same pause while the
+stage is open, or once when it is next opened. **Stop** ends a long
+calculation.
 
 | Control | What it does |
 |---|---|
 | **lines** | How many TF lines will be estimated: those visible in the legend or tray. Lines the tool cannot take are listed as *left out*. |
 | **estimate** | **each** estimates every line on its own. **pooled** also estimates the lines together, as one structure measured several times; it needs two or more lines of one kind on one frequency axis, and is greyed out with the reason when it cannot run. |
 | **kind** | **point** is a driving-point measurement (force and motion at one place); **transfer** is a measurement between two places. **auto** decides from the data: a driving-point mobility has a positive real part. A ⚠ appears when a line leans one way without being clear. |
-| **measured as** | Whether the TF is acceleration, velocity or displacement per newton. **auto** uses the modal fit's setting, or what the data suggest, and otherwise acceleration. The type changes the answer, so check it. |
+| **measured as** | Whether the TF is acceleration, velocity or displacement per newton. **auto** takes the type the data suggest when the line is a point FRF, and otherwise the measurement type set on the [Fit card](modal-fitting.md), acceleration unless it was changed there (a transfer FRF suggests none, and none is taken with **kind** set to transfer). The type changes the answer, so check it. |
 | **bands** | Octave or one-third-octave bands. |
 | **spacing** | The statistics of the mode spacing assumed when reading the fluctuation of the response: **irregular (W&L)**, the default and the one expected of a structure of ordinary shape, **random**, or **even**. |
 | **α** | The kurtosis of the mode shapes at the measurement point; 3 for Gaussian shapes. A hint shows the value the fitted modes suggest, but it is never applied for you. Its smallest value depends on the spacing. |
@@ -139,7 +143,7 @@ correlation and median statistic.
   and legend placement as other saved figures, 160 mm wide by default),
   as the PNG and PDF formats ticked in the **Export** stage.
 - The header's **Save Figure** saves the five charts stacked as one figure.
-- **Band table** (a button in the stage's header) saves the table of
+- **band table CSV** (a button above the charts) saves the table of
   bands as a CSV file: one row per line and band, with the regime, the
   estimates and their intervals, the peak counts and the reasons.
 
@@ -185,8 +189,7 @@ intervals, though some only narrowly. On measured data these limits matter:
 - **Mass interval at few modes.** The mass interval carries the density's
   uncertainty only, not the scatter of the mean real part of the mobility
   when a band holds a few modes, so in such bands it is narrower than the
-  true error. It is documented in the round notes and open for a fix in the
-  core.
+  true error. A fix in the estimator is open.
 - **The kind.** A driving-point mobility has a positive real part, and 'auto'
   asks for it on nine bins in ten. A structure measured at a point with a
   sensor that does not give a clean positive real part, or a type chosen

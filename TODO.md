@@ -864,6 +864,32 @@ open. The stage stays hidden (`?overlap=1`) until Tore has reviewed it.
 - **Every store update rebuilds all five charts.** Derive the η mode,
   the focus and the zoom as primitives so that a change redraws only
   what it affects.
+- **A fourth copy of the column-to-channel default.** `fitColumnFor` in
+  `webui/src/lib/overlap/payload.ts` rebuilds a fit target's default
+  channel list (the input channel skipped) as three other places do;
+  consolidate them in one helper.
+- **No card-level test** for `OverlapCard.svelte`'s spacing handler (α
+  reset on a spacing change) or its no-lines note; the helpers and a
+  browser check cover them today.
+- **The "faded marker" note is incomplete.** `OverlapView.svelte`'s
+  regime key (and the marker table in `docs/web-logger/overlap.md`) does
+  not cover the untrusted band-decay ○ or the per-line points behind a
+  pooled line, which are drawn faded too.
+- **Untested chart rules** in `webui/src/lib/overlap/charts.ts`: the pooled
+  mass note, the trusted band-decay ○ and a linear `chartYDomain`.
+- **Stop during an evidence load.** `OverlapEvidence.svelte` is then
+  blank and silent (no message), and "loading…" can show twice while busy.
+- **`pathOf`/`bandOf` in `EvidencePlot.svelte` are pure but untested;**
+  move them to `webui/src/lib/overlap/evidence.ts` with tests.
+- **The e2e's empty-band walk** (`webui/e2e/overlap.spec.ts`) assumes the
+  first empty band it reaches stepping down is not band 0.
+- **One whisker rule.** `whiskerEnds` in
+  `webui/src/lib/export/overlapFigure.ts` restates `OverlapChart.svelte`'s
+  whisker rule, and their degenerate cases differ; lift one rule into
+  `charts.ts` for both.
+- **Saved figures carry no marker key** (`overlapFigure.ts`): the
+  per-chart and stacked figures' legends list only the lines, not ● ○ × +.
+  Add marker rows or say so in the docs; a presentation call for Tore.
 - **Unhide, after Tore's review:** take the stage out of `?overlap=1`
   (the tab in the stage bar), add the two docs pages to the `mkdocs.yml`
   nav and write a CHANGELOG entry (Task 12 of the plan).

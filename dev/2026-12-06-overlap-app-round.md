@@ -9,30 +9,39 @@ neither docs page is in the nav and there is no CHANGELOG entry until Tore has
 reviewed it (Task 12 of the plan, TODO.md "Overlap app follow-ups"). The docs
 are `docs/web-logger/overlap.md` and `docs/api/overlap.md`. This file holds
 what landed, the pyodide timings, the findings, every ruling taken during the
-round, what was checked by eye, the gate and what is deferred to the final
-review.
+round, what was checked by eye, the gate, and the final review with its fix
+wave.
 
 ## Timings
 
 Measured with `webui/e2e/overlap.spec.ts` (the env-gated `timing` test),
 running the real in-browser pyodide engine. Machine: Apple M4 Pro, 48 GiB,
 macOS 27.2.1. Browser: the Playwright Chromium (chromium-1228, headless,
-`@playwright/test` 1.61.1). Wall time is from the click on Calc (or on the changed control) until the new
-result is on screen.
+`@playwright/test` 1.61.1). Wall time is from the click on Calc (or on the
+changed control) until the new result is on screen.
 
-Budgets (spec): under 5 s under pyodide for the 262 144-bin x 3-line set and
-under 1 s for one line of about 4500 bins; evidence for one band under 200 ms
-NATIVE. The spec sets no pyodide budget for evidence, so the pyodide evidence
-figure below is a measurement, not a comparison.
+Budgets (spec), for third-octave bands: under 5 s under pyodide for the
+262 144-bin x 3-line set and under 1 s for one line of about 4500 bins;
+evidence for one band under 200 ms NATIVE. The spec sets no pyodide budget
+for evidence, so the pyodide evidence figure below is a measurement, not a
+comparison.
 
-| Case | Bins x lines | First Calc (includes engine boot) | Recompute, changed request (octave bands, incl. 300 ms debounce) | Repeat Calc, identical request (engine cache hit) | Evidence open (pyodide) | Budget |
-|---|---|---|---|---|---|---|
-| committed fixture `overlap_point.dvma` | 4500 x 1 | 4865 ms | 812 ms | 25 ms | 35 ms | 1 s |
-| generated `overlap_big.dvma` | 262 144 x 3 | 5862 ms | 1308 ms | 88 ms | 78 ms | 5 s |
+| Case | Bins x lines | First Calc (includes engine boot) | Recompute, default request (third octaves, point path, incl. 300 ms debounce) | Recompute, octave bands (point path, incl. 300 ms debounce) | Repeat Calc, identical request (engine cache hit) | Evidence open (pyodide) | Budget |
+|---|---|---|---|---|---|---|---|
+| committed fixture `overlap_point.dvma` | 4500 x 1 | 4865 ms | 808 ms | 812 ms | 25 ms | 35 ms | 1 s |
+| generated `overlap_big.dvma` | 262 144 x 3 | 5862 ms | 1810 ms | 1308 ms | 88 ms | 78 ms | 5 s |
 
-For reference, the earlier Kind-change recompute (the transfer path, which
-computes no mass, so it is cheaper than a point-path recompute would be in
-principle): 828 ms and 1347 ms for the two files.
+The default-request column was measured in the final review's fix wave, on
+the same machine and browser, after the timing test gained that step
+(switching back from octaves to third octaves on the warm engine: a full
+recompute, since the engine's cache holds the octave result). The other
+columns are Task 8's run. The fix wave's runs repeated Task 8's figures to
+within 25 ms, and the fixture's default request read 808 ms in both of its
+runs.
+
+For reference, the recompute after Kind is set to transfer (third octaves,
+the transfer path, which computes no mass), at the end of Task 8's run:
+828 ms and 1347 ms for the two files (831 ms and 1370 ms in the fix wave).
 
 Notes:
 
@@ -40,11 +49,14 @@ Notes:
   the "4501-bin" budget is about the size class.
 - The first Calc pays the engine boot (about 4 s here), so the later figures
   are the ones to compare with the budgets. The figure to compare is the
-  recompute for a changed request: both files are inside their budget.
+  default-request recompute: 808 ms for the fixture and 1810 ms for the big
+  file, both inside their budgets (about 0.5 s and 1.5 s without the 300 ms
+  debounce).
 - A second click on Calc with nothing changed is a cache hit: the engine keeps
   the last result and answers an identical request in tens of milliseconds, so
-  that column measures the cache, not the estimate. The recompute column is
-  the honest compute time; it includes the live-recompute debounce of 300 ms.
+  that column measures the cache, not the estimate. The recompute columns
+  are the honest compute time; they include the live-recompute debounce of
+  300 ms.
 - The evidence open is also a cache hit here (it follows a Calc of the same
   request); a restarted engine would recompute first. One run each, not
   averaged.
@@ -96,7 +108,7 @@ reviewer before the next began.
     table CSV; one fix round extracted the shared chart save flow
     (`figureSave.ts`) used by the damping panel and the overlap view, and put
     the evidence captions into characters the figure font has.
-11. **Docs, TODO and this round doc** (`854c76a..HEAD`): the two docs pages
+11. **Docs, TODO and this round doc** (`854c76a..fb6c109`): the two docs pages
     (`docs/web-logger/overlap.md`, `docs/api/overlap.md`, out of the nav),
     argument types added to the `pydvma.overlap` and `synthetic_frf`
     docstrings so that `mkdocs build --strict` is clean (docstring-only,
@@ -227,55 +239,127 @@ the engine wheel (`npm run vendor:wheels`, since the docstrings changed).
 The 33 skipped Playwright specs include the bridge specs, which need
 `BRIDGE_E2E=1` and were not run here; the overlap `@engine` spec ran.
 
-## Deferred to the final review
+## Final review
 
-Minor items the per-task reviews found and the round did not fix, by task.
-The final whole-branch review may fix or move them.
+A fresh review of the whole round (`0196956..fb6c109`, 16 commits) judged it
+ready for Tore's review with fixes: no Critical issue and two Important ones.
 
-- **Task 4:** a fourth copy of the column to channel default (a shared helper
-  is a refactor beyond the plan); the force bytes are packed once per line and
-  evidence re-sends the payload (plan-mandated for the cache key); no header
-  busy chip, the card shows "computing…".
-- **Task 5:** dispose leaves the busy flags (the store dies with the
-  controller); a Stop during an evidence load is silent.
-- **Task 6:** App reads the stage flags again instead of reusing
-  `stages.pageFlags`; `$derived` wrappers around stable store props in
-  `OverlapCard`; the kind and type titles are generic before the first Calc;
-  no card-level test for the spacing handler or the no-lines note (covered by
-  helpers and the browser check).
-- **Task 7:** the pooled-readout minor, fixed in Task 9; every store update
-  rebuilds all five charts; the note "faded marker: a route the band's regime
-  does not use" does not cover an untrusted decay marker or the per-line
-  points in pooled mode; the key's ellipsis never triggers (flex min-width)
-  and the hit layer's role sits inside `role=img` (as in PlotSurface); no
-  tests for the pooled mass note, a trusted decay marker, or a linear
-  `chartYDomain`; the double-click reset's first click also selects a band;
-  `fmtNum` prints an exact 0 as '0.0' (m 0.61 (0.0-1.3)); a stale comment in
-  `stages.ts` says the overlap stage has no view of its own.
-- **Task 8:** the round doc's evidence budget wording and the spec comment
-  "Warm the engine boot out" were folded into Task 9; the `force: true` band
-  click needs a comment.
-- **Task 9:** a double engine call when the first pooled result lands with
-  the view open; the budget sentence omits third octaves while the compared
-  column is octave bands, and "the earlier Kind-change recompute" is loosely
-  worded; line 35 of this file is unwrapped; the evidence panels draw in the
-  accent colour, not the line's colour; the readout says "1 peaks"; an
-  `EvidencePlot` axes copy of `OverlapChart` (and `PlotSurface`); after a Stop
-  during an evidence load the body is blank and silent, and "loading…" shows
-  twice while busy; `correlationCaption` can print "NaN bins" for a pooled
-  band with no member lines; `pathOf`, `bandOf` and `nearestY` are pure but
-  untested in the component (they belong in `evidence.ts`) and the tests were
-  not seen failing first; the e2e assumes the first empty band reached is not
-  band 0; the curve caption's interval guard lets an infinite `mHi` through
-  to `fmtNum`, and an `mHi` at or below 0 is unguarded in the shading
-  (unreachable in practice).
-- **Task 10:** `whiskerEnds` restates `OverlapChart`'s whisker rule (lift
-  into `charts.ts`); `INK` and `NO_COLOR` duplicate `POOLED_INK` and
-  `PRINT_CHROME.ink`, and the fallback in `lineColor`; the print path bridges
-  interior NaN runs where the evidence screen breaks the line; the stack and
-  chart figures ignore the chart zoom (plan-mandated; `App.saveFigure`'s
-  docstring could say so); `dashUnits` writes `stroke-dasharray=""` for an
-  unparseable pattern (all callers are internal literals); the tests were
-  written after the code; the pooled peaks caption says "+ marks the first
-  line's fitted modes" in a band where none are drawn; an `mHi` of minus
-  infinity gives no interval in the curve caption.
+1. **Stale evidence could land after the selection or the result had moved
+   on.** `loadEvidence` guarded only on its sequence number, while `select()`
+   and `setResult` change the store without telling the controller. Evidence
+   for one band, still loading when the view was closed and another band
+   clicked, opened under the other band's title with no reload; so could an
+   older load after a recompute that landed with the view closed.
+2. **A changed modal fit did not mark the result stale.** The controller
+   heard the legend and the derived TF results but not the modal store, which
+   gives each line's fit column, the fit matrix (the + markers and the α
+   hint) and the type 'auto' falls back to. After a change on the Fit stage
+   the Overlap stage reopened on the old result.
+
+### The fix wave
+
+Seven commits on top of `fb6c109`, the first `02236c9`. Where the review
+asked for a test, the test was seen failing first.
+
+- **Important 1:** a landing evidence load (or its error) is dropped, with
+  busy cleared, unless the store still has the same result, inputs and
+  selected band and line (`controller.ts`; a controller test for each path).
+- **Important 2:** the wiring moved from App into
+  `connectOverlapController`, which also subscribes to the modal store; App
+  still calls it only inside the `?overlap=1` gate (a test per source and
+  for the skipped first call).
+- A kept selection is cleared when the bands change (another count or other
+  centre frequencies), so the readout cannot jump to another frequency
+  between octaves and third octaves. The rule that a first pooled result
+  takes the focus, and a kept selection's line, moved from `OverlapView`
+  into the store's `setResult`, so it also holds for a result that lands
+  while the stage is closed (store tests).
+- The card counts its lines with `overlapLineSummary`, which copies no
+  array, instead of building the inputs on every legend change; the inputs
+  and the count are built from the same per-set picks.
+- Wording: an exact zero reads `0`, one peak is "1 peak", the pooled peaks
+  caption names the + marks only when the first line has fitted modes, the
+  stale `stages.ts` comment is corrected, and 'auto' (measured as) is
+  described in the core's order on the card's tooltip and the docs page.
+- Docs: the web-logger page states the few-mode mass limit instead of
+  pointing at these notes, names the **band table CSV** button, and says
+  that the controls recompute only after a first Calc (and that changes made
+  elsewhere recompute on return to the stage); the API page's example prints
+  a band that has a mass, with its real output.
+- This document: the budgets are stated for third octaves and compared with
+  a measured default request (the timing test gained that step), and this
+  section replaces the stale list of deferred minors.
+
+Unchanged: when a first pooled result lands with the evidence view open,
+two evidence loads are still made (the first is dropped), as before.
+
+### Triage of the deferred minors
+
+The reviewer folded Task 5's minors into T9-e and Task 8's into T9-c.
+
+Fixed in the fix wave: T7-a (the pooled focus rule), T7-g and its repeat in
+Task 9 (`0`), T7-h (`stages.ts`), T9-a ("1 peaks"), T9-c (the budget wording
+here), T10-f (the pooled + clause), T11-a and T11-b (the docs page).
+
+Moved to TODO.md, "Overlap app follow-ups": T4-a, T6-d, T7-c, T7-e, T9-e,
+T9-g, T9-i, T10-a, and the review's own minor 7 (saved figures carry no
+marker key, a presentation call). Already there from Task 11 and kept: the
+shared axes component, every store update rebuilding all five charts, the
+evidence panels' accent colour, the print path bridging NaN runs, and
+figures ignoring the chart zoom.
+
+Dropped:
+
+- T4-b, evidence re-sends the payload: plan-mandated for the engine cache's
+  key, and measured at 35 to 78 ms.
+- T4-c, no header busy chip: the card shows "computing…".
+- T6-a, App parses the stage flags again instead of reusing
+  `stages.pageFlags`: the same pure parse of the same query string.
+- T6-b, `$derived` wrappers around stable store props in the card:
+  indirection only.
+- T6-c, generic kind and type titles before the first Calc: before a result
+  there is no per-line kind or type to name.
+- T7-d, the chart key's ellipsis never triggers and the hit layer's role
+  sits inside `role=img`: cosmetic (the header row wraps), and the role
+  nesting is `PlotSurface`'s.
+- T7-f, a double-click's first click also selects a band: harmless, and the
+  double-click still resets the zoom.
+- T9-d, `EvidencePlot` copies the axes markup: already the shared-axes TODO.
+- T9-f, `correlationCaption` could print "NaN bins": fixed before the review.
+- T9-h, tests not seen failing first: a note on how earlier work was done,
+  with nothing left to change.
+- T9-j, an infinite `mHi` reached `fmtNum`: fixed before the review.
+- T9-k, an `mHi` at or below 0 is unguarded in the shading: unreachable in
+  practice.
+- T10-b, `INK` and `NO_COLOR` restate `POOLED_INK`, `PRINT_CHROME.ink` and
+  `lineColor`'s fallback: the same values, no behaviour.
+- T10-e, `dashUnits` writes an empty dash array for an unparseable pattern:
+  every caller passes an internal literal.
+- T10-g, an `mHi` of minus infinity gives no interval in the curve caption:
+  there is no interval to give.
+- T11-c, a blank line at the Timings/Findings boundary, and the x(iω) choice
+  not a Decisions item of its own: cosmetic, and the choice is stated in the
+  Task 4 decisions.
+
+### Not judged by the review
+
+The reviewer declined to judge the estimator's numerics; the stacked
+figure's aspect (`STACK_ASPECT`) and the marker presentation; visual
+rendering; real Safari; the native `/engine` path in the running app; a docs
+page pointing at a test fixture's path; the pyodide memory the engine's
+one-entry cache holds; Clean Impulse against the noise gate's time record;
+and course codes already in older files outside this round's range.
+
+### Gate after the fix wave
+
+Run on the Mac (port 4173 free before each Playwright run), from `webui/`
+except mkdocs. No Python changed, so pytest was not rerun.
+
+| Command | Result |
+|---|---|
+| `npm run check` | 224 files, 0 errors, 0 warnings |
+| `npx vitest run` | 1782 passed, 0 failed, 1 skipped (109 files passed, 1 skipped) |
+| `npx playwright test e2e/overlap.spec.ts` | 2 passed, 1 skipped (the env-gated timing test, run on its own for the Timings table) |
+| `npx playwright test e2e/export.spec.ts` | 6 passed |
+| `npx playwright test e2e/analysis.spec.ts --grep damping` | 2 passed |
+| `python -m mkdocs build --strict` | clean: no WARNING; one INFO listing the two overlap pages as not in the nav |

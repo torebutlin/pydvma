@@ -23,8 +23,24 @@ tf = datastructure.TfData(
     units=['(m/s)/N'], test_name='synthetic point')
 result = overlap.estimate_overlap(tf, measurement_type='vel', frf_kind='point')
 line = result.lines[0]
-print(line.regime[10], line.eta[10], line.m[10], line.M[10])
+k = 7   # the 794 Hz third-octave band
+print(f'{result.fc[k]:.0f} Hz, {line.regime[k]}: eta {line.eta[k]:.3f}, '
+      f'm {line.m[k]:.2f}, M {line.M[k]:.2f} kg ({line.M_lo[k]:.2f}-{line.M_hi[k]:.2f})')
+print(line.reason[10])
 ```
+
+prints
+
+```text
+794 Hz, separate: eta 0.019, m 0.25, M 0.67 kg (0.29-1.06)
+m from the variance of Re Y; undecided: the overlap's interval reaches below 0.5 (m 1.3, 16–84 % 0.46–2.5), so the peaks may be separate; mass not shown: its interval 1.3–18 kg is wider than ×4
+```
+
+The FRF was built with a mass of 2.0 kg. The 794 Hz band holds only a few
+modes (about four), where the mass interval is narrower than its true error
+(see the limits on the [Overlap stage page](../web-logger/overlap.md)); most
+other bands of this example show no mass, because their interval is wider
+than a factor of 4, as band 10's reason says.
 
 ::: pydvma.overlap
     options:
