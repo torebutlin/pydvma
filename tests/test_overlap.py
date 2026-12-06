@@ -101,14 +101,19 @@ def test_motion_per_newton(unit, expect):                              # Review 
     assert (np.isnan(scale) if expect[1] is None else scale == pytest.approx(expect[1]))
 
 def test_mass_from_calibrated_point_frf():
-    per_seed = []                                   # each seed's median M over its statistical bands
+    # the estimate n/(4 Re<Y>) over the bands with a variance m ('statistical' or
+    # 'undecided'); M shows it only where its interval is within MASS_MAX_SPREAD
+    per_seed = []                                   # each seed's median mass over those bands
     for seed in range(1, 11):
         f, Y = ov.synthetic_frf(0.1, 0.01, (500, 8000), 0.5, mass=3.0,
                                 rng=np.random.default_rng(seed))
         line = ov.estimate_overlap(_tf(f, Y, units=['(m/s)/N']), measurement_type='vel').lines[0]
-        ok = [i for i, g in enumerate(line.regime) if g == 'statistical']
+        ok = [i for i, g in enumerate(line.regime) if g in ('statistical', 'undecided')]
         assert ok
-        per_seed.append(np.nanmedian(line.M[ok]))
+        mass = line.n[ok] / (4 * line.Y_dir[ok].real)
+        shown = np.isfinite(line.M[ok])
+        np.testing.assert_allclose(line.M[ok][shown], mass[shown])
+        per_seed.append(np.median(mass))
     assert np.median(per_seed) == pytest.approx(3.0, rel=0.3)
 
 def test_mass_refused_with_reasons():
@@ -120,7 +125,7 @@ def test_mass_refused_with_reasons():
 def test_reim_route_agrees_with_variance_route():
     f, Y = ov.synthetic_frf(0.1, 0.01, (500, 8000), 0.5, rng=np.random.default_rng(9))
     line = ov.estimate_overlap(_tf(f, Y), measurement_type='vel').lines[0]
-    ok = [i for i, g in enumerate(line.regime) if g == 'statistical']
+    ok = [i for i, g in enumerate(line.regime) if g in ('statistical', 'undecided')]
     assert ok
     assert all(line.m_reim_lo[i] <= line.m_var_hi[i] and line.m_var_lo[i] <= line.m_reim_hi[i] for i in ok)
 
@@ -180,7 +185,7 @@ def test_kind_is_decided_on_the_bands_with_signal():
         res = ov.estimate_overlap(tf, measurement_type=mtype, time_data=td, f_range=(300, 9000))
         line = res.lines[0]
         assert line.kind == 'point' and line.measurement_type == 'vel'
-        ok = [i for i, g in enumerate(line.regime) if g == 'statistical']
+        ok = [i for i, g in enumerate(line.regime) if g in ('statistical', 'undecided')]
         assert any(np.isfinite(line.m_reim[i]) for i in ok)
         k2500 = int(np.argmin(np.abs(res.fc - 2500)))   # next to the force's 2 kHz zero
         assert line.regime[k2500] == 'noise' and line.snr_db[k2500] < ov.NOISE_MARGIN_DB
@@ -337,7 +342,7 @@ def test_pooled_separate_band_counts_peaks_over_the_lines():           # R39
 def test_pooled_bootstrap_interval_holds_the_pooled_m():               # R39
     res = ov.estimate_overlap(_lines(8), measurement_type='vel', pooled=True)
     pool = res.pooled
-    ok = [i for i, g in enumerate(pool.regime) if g == 'statistical']
+    ok = [i for i, g in enumerate(pool.regime) if g in ('statistical', 'undecided')]
     assert ok and all(pool.m_lo[i] <= pool.m[i] <= pool.m_hi[i] for i in ok)
     # the bootstrap resamples lines: copies of one line have no spread between them,
     # so from 3 lines on the interval closes on m; 2 lines keep the table's interval
@@ -345,7 +350,8 @@ def test_pooled_bootstrap_interval_holds_the_pooled_m():               # R39
     one = ov.estimate_overlap(_tf(f, Y), measurement_type='vel').lines[0]
     two = ov.estimate_overlap([(_tf(f, Y), 0)] * 2, measurement_type='vel', pooled=True).pooled
     three = ov.estimate_overlap([(_tf(f, Y), 0)] * 3, measurement_type='vel', pooled=True).pooled
-    ok = [i for i, g in enumerate(one.regime) if g == 'statistical' and np.isfinite(one.m_hi[i])]
+    ok = [i for i, g in enumerate(one.regime)
+          if g in ('statistical', 'undecided') and np.isfinite(one.m_hi[i])]
     assert ok
     for i in ok:
         assert two.m[i] == pytest.approx(one.m[i]) and three.m[i] == pytest.approx(one.m[i])
@@ -360,7 +366,7 @@ def test_pooled_transfer_reads_the_median_r():                          # R40
     assert pool.r[k] == np.median([line.r[k] for line in res.lines])
     assert pool.m_lo[k] <= 2.0 <= pool.m_hi[k]              # true m = n*eta*f_c = 0.1*0.01*2000
     for i, g in enumerate(pool.regime):          # an open 84th percentile is a lower bound
-        if g == 'statistical' and np.isinf(pool.m_hi[i]):
+        if g in ('statistical', 'undecided') and np.isinf(pool.m_hi[i]):
             assert pool.m_lower_bound[i]
 
 def test_pooled_under_resolved_band_counts_peaks():                     # fix round 1
@@ -405,7 +411,7 @@ def test_evidence_for_pooled():
 def test_evidence_curve_and_peaks_match_the_band():
     res = ov.estimate_overlap(_lines(1, kind='point'), measurement_type='vel')
     line = res.lines[0]
-    for k in [i for i, g in enumerate(line.regime) if g == 'statistical']:
+    for k in [i for i, g in enumerate(line.regime) if g in ('statistical', 'undecided')]:
         ev = ov.evidence(res, k)
         curve, m = ev['curve'], ev['m']
         assert ev['stat'] == line.r[k] and ev['m'] == line.m_var[k]
@@ -479,14 +485,21 @@ def test_band_decay_pooled_is_median_of_trusted_members():
                                one.eta_decay[one.eta_decay_trusted])
 
 
-def _band_3150(m, R, bins_per_width, seed):
-    """A point FRF around the 3150 Hz third-octave band with overlap m, R half-power
-    widths per band and the given bins per half-power width, read as velocity."""
+def _band_frf(m, R, bins_per_width, seed):
+    """A point mobility around the 3150 Hz third-octave band with overlap m, R half-power
+    widths per band and the given bins per half-power width: ``(f, Y, f_range, eta, df)``,
+    ``f_range`` holding that one band."""
     f_lo, f_hi = 2818.382931264454, 3548.1338923357544
     eta = (f_hi - f_lo) / (R * 3150)
     df = eta * 3150 / bins_per_width
     f_range = (0.8 * f_lo, 1.2 * f_hi)
     f, Y = ov.synthetic_frf(m / (eta * 3150), eta, f_range, df, rng=np.random.default_rng(seed))
+    return f, Y, f_range, eta, df
+
+def _band_3150(m, R, bins_per_width, seed):
+    """A point FRF around the 3150 Hz third-octave band with overlap m, R half-power
+    widths per band and the given bins per half-power width, read as velocity."""
+    f, Y, f_range, eta, df = _band_frf(m, R, bins_per_width, seed)
     res = ov.estimate_overlap(_tf(f, Y), measurement_type='vel', frf_kind='point', f_range=f_range)
     return res, eta, df
 
@@ -546,16 +559,17 @@ def test_statistical_bands_say_where_m_comes_from():                    # report
                        ('transfer', 'm from the variance of |Y|^2')):
         res = ov.estimate_overlap(_lines(1, kind=kind), measurement_type='vel', frf_kind=kind)
         line = res.lines[0]
-        ok = [k for k, g in enumerate(line.regime) if g == 'statistical']
+        ok = [k for k, g in enumerate(line.regime) if g in ('statistical', 'undecided')]
         assert ok and all(line.reason[k].startswith(stat) for k in ok)
         for k in ok:
             assert ('lower bound' in line.reason[k]) == bool(line.m_lower_bound[k])
             lower += bool(line.m_lower_bound[k])
     assert lower                                    # the transfer line's top bands
     pool = ov.estimate_overlap(_lines(3), measurement_type='vel', pooled=True).pooled
-    ok = [k for k, g in enumerate(pool.regime) if g == 'statistical']
+    ok = [k for k, g in enumerate(pool.regime) if g in ('statistical', 'undecided')]
     assert ok and all(pool.reason[k].split('; ')[1].startswith('m from the median over the lines')
-                      and pool.reason[k].split('; ')[0].endswith('of 3 lines are statistical')
+                      and pool.reason[k].split('; ')[0].endswith(
+                          ('of 3 lines are statistical', 'of 3 lines are statistical or undecided'))
                       for k in ok)
 
 def test_statistical_band_near_the_resolution_limit_is_flagged():      # R56
@@ -565,7 +579,7 @@ def test_statistical_band_near_the_resolution_limit_is_flagged():      # R56
     for seed in range(8):
         res, eta, df = _band_3150(3, 30, 6, seed)
         line = res.lines[0]
-        if line.regime[0] != 'statistical':
+        if line.regime[0] not in ('statistical', 'undecided'):
             continue
         assert np.isfinite(line.m[0]) and np.isfinite(line.eta[0])
         caution = 'near the resolution limit' in line.reason[0]
@@ -705,3 +719,141 @@ def test_pooled_statistics_skip_a_nan_member():
     pooled = ov._mean_stats(holed)
     assert pooled.r == pytest.approx(np.median([st.r for st in stats[1:]]))
     assert np.isfinite(pooled.rho).all() and np.isfinite(pooled.w_hz)
+
+
+TOP_REASON = ('noise, no modes, or a high overlap: m reads at the top of the tables (30) '
+              'and there is no time record or coherence to tell')
+
+def test_top_of_the_tables_without_a_noise_reference_is_noise():         # R67
+    # m = 100 at R = 30: the variance reads at the top of the tables (a lower bound at
+    # m = 30), as noise or a smooth, mode-free stretch would; with no time record and no
+    # coherence nothing tells them apart, so the band is 'noise' with the reading kept
+    f, Y, f_range, _, _ = _band_frf(100, 30, 12, 1)
+    tf = _tf(f, Y)
+    kw = dict(measurement_type='vel', frf_kind='point', f_range=f_range)
+    top = ov.load_tables()['m_grid'][-1]
+    line = ov.estimate_overlap(tf, **kw).lines[0]
+    assert line.regime[0] == 'noise' and line.reason[0] == TOP_REASON
+    assert line.m_var[0] == top and np.isinf(line.m_var_hi[0]) and np.isfinite(line.m_var_lo[0])
+    assert np.isfinite(line.n_var[0]) and np.isfinite(line.r[0])
+    for name in ('eta', 'eta_lo', 'eta_hi', 'm', 'm_lo', 'm_hi', 'n', 'n_lo', 'n_hi', 'M', 'm_reim'):
+        assert np.isnan(getattr(line, name)[0]), name
+    assert line.m_route[0] == line.n_route[0] == '' and not line.m_lower_bound[0]
+    pool = ov.estimate_overlap([(tf, 0)] * 3, pooled=True, **kw).pooled
+    assert pool.regime[0] == 'noise' and pool.reason[0] == f'3 of 3 lines are noise; {TOP_REASON}'
+    # a usable coherence is a noise reference: the band stays 'statistical', a lower bound
+    tf.tf_coherence = np.full((f.size, 1), 0.95)
+    line = ov.estimate_overlap(tf, **kw).lines[0]
+    assert line.regime[0] == 'statistical' and line.m_lower_bound[0] and line.m[0] == top
+    pool = ov.estimate_overlap([(tf, 0)] * 3, pooled=True, **kw).pooled
+    assert pool.regime[0] == 'statistical' and pool.m_lower_bound[0]
+    # pooled: two lines read just below the top, one at it; the median over the three
+    # reads at the top, so with no reference the pooled band is 'noise' too
+    tfs = [_tf(*_band_frf(100, 20, 12, seed)[:2]) for seed in range(3)]
+    res = ov.estimate_overlap([(t, 0) for t in tfs], pooled=True, **kw)
+    assert [line.regime[0] for line in res.lines] == ['noise', 'statistical', 'statistical']
+    pool = res.pooled
+    assert pool.regime[0] == 'noise' and pool.reason[0] == f'2 of 3 lines are statistical; {TOP_REASON}'
+    assert pool.m_var[0] == top and np.isnan(pool.m[0]) and np.isnan(pool.eta[0])
+    for t in tfs:
+        t.tf_coherence = np.full((t.freq_axis.size, 1), 0.95)
+    pool = ov.estimate_overlap([(t, 0) for t in tfs], pooled=True, **kw).pooled
+    assert pool.regime[0] == 'statistical' and pool.m[0] == top
+
+def test_statistical_band_whose_interval_reaches_below_separate_m_is_undecided():   # R68, R69
+    # m = 0.7 at R = 10: the variance's 16-84 % interval often reaches m = 0, so the band
+    # could be anything from separate peaks to overlapping ones; the values are kept
+    undecided = []
+    for seed in range(8):
+        f, Y, f_range, _, _ = _band_frf(0.7, 10, 12, seed)
+        line = ov.estimate_overlap(_tf(f, Y), measurement_type='vel', frf_kind='point',
+                                   f_range=f_range).lines[0]
+        if line.regime[0] == 'statistical':
+            assert line.m_lo[0] >= ov.SEPARATE_M
+        if line.regime[0] != 'undecided':
+            continue
+        undecided.append((f, Y, f_range))
+        m, lo, hi = line.m[0], line.m_lo[0], line.m_hi[0]
+        assert lo < ov.SEPARATE_M and lo <= m <= hi
+        for name in ('m', 'n', 'n_lo', 'n_hi', 'eta', 'eta_lo', 'eta_hi', 'm_var', 'n_var'):
+            assert np.isfinite(getattr(line, name)[0]), name
+        assert line.m[0] == line.m_var[0] and line.m_route[0] == line.n_route[0] == 'variance'
+        assert line.reason[0].startswith(
+            f"m from the variance of Re Y; undecided: the overlap's interval reaches below 0.5 "
+            f"(m {m:.2g}, 16–84 % {lo:.2g}–{hi:.2g}), so the peaks may be separate")
+    assert undecided
+    # pooled: an 'undecided' line votes as 'statistical', and the pooled band is labelled
+    # by the same rule on its own interval
+    f, Y, f_range = undecided[0]
+    kw = dict(measurement_type='vel', frf_kind='point', f_range=f_range, pooled=True)
+    two = ov.estimate_overlap([(_tf(f, Y), 0)] * 2, **kw).pooled
+    three = ov.estimate_overlap([(_tf(f, Y), 0)] * 3, **kw).pooled
+    for pool, n in ((two, 2), (three, 3)):
+        assert pool.reason[0].startswith(f'{n} of {n} lines are statistical or undecided; m from')
+        assert np.isfinite(pool.m[0]) and np.isfinite(pool.n[0]) and np.isfinite(pool.eta[0])
+    assert two.regime[0] == 'undecided' and two.m_lo[0] < ov.SEPARATE_M    # the tables' interval
+    assert three.regime[0] == 'statistical'      # copies: the bootstrap closes the interval on m
+    assert three.m_lo[0] == three.m[0] >= ov.SEPARATE_M
+
+def test_mass_with_an_interval_wider_than_four_is_not_shown():            # R70
+    wide = shown_any = 0
+    for seed in range(1, 6):          # the calibrated point case of test_mass_from_calibrated_point_frf
+        f, Y = ov.synthetic_frf(0.1, 0.01, (500, 8000), 0.5, mass=3.0,
+                                rng=np.random.default_rng(seed))
+        line = ov.estimate_overlap(_tf(f, Y, units=['(m/s)/N']), measurement_type='vel').lines[0]
+        shown = np.isfinite(line.M)
+        assert np.all(line.M_lo[shown] > 0)
+        assert np.all(line.M_hi[shown] / line.M_lo[shown] <= ov.MASS_MAX_SPREAD)
+        for k in np.flatnonzero(np.isfinite(line.n) & ~shown):
+            assert 'mass not shown: its interval' in line.reason[k] or 'no mass:' in line.reason[k]
+            wide += 'mass not shown: its interval' in line.reason[k]
+            assert np.isnan(line.M_lo[k]) and np.isnan(line.M_hi[k])
+        shown_any += shown.any()
+        assert line.mass_reason == ('' if shown.any() else "no band's mass interval is within ×4")
+    assert wide and shown_any
+    # one band whose overlap interval reaches 0: the mass interval reaches 0 kg
+    f, Y, f_range, _, _ = _band_frf(0.7, 10, 12, 1)
+    line = ov.estimate_overlap(_tf(f, Y, units=['(m/s)/N']), measurement_type='vel',
+                               frf_kind='point', f_range=f_range).lines[0]
+    assert np.isfinite(line.n[0]) and line.n_lo[0] == 0 and line.Y_dir[0].real > 0
+    hi = line.n_hi[0] / (4 * line.Y_dir[0].real)
+    assert np.isnan(line.M).all() and np.isnan(line.M_lo).all() and np.isnan(line.M_hi).all()
+    assert line.reason[0].endswith(f'mass not shown: its interval 0–{hi:.2g} kg is wider than ×4')
+    assert line.mass_reason == "no band's mass interval is within ×4"
+    assert ov.MASS_MAX_SPREAD == 4.0
+
+def test_kind_between_point_and_transfer_is_flagged_undecided():          # R71
+    import json
+    f, Y = ov.synthetic_frf(0.1, 0.01, (500, 8000), 0.5, rng=np.random.default_rng(1))
+    quarter = Y.copy()
+    quarter[::4] = -np.conj(quarter[::4])                  # Re Y < 0 on a quarter of the bins
+    half = Y.copy()
+    half[::2] = -np.conj(half[::2])
+
+    def run(Z, **kw):
+        return ov.estimate_overlap(_tf(f, Z, units=['(m/s)/N']), measurement_type='vel', **kw)
+
+    res = run(quarter)
+    line = res.lines[0]
+    assert line.kind == 'transfer' and line.kind_fraction == pytest.approx(0.75, abs=0.01)
+    assert line.kind_undecided
+    assert line.mass_reason == ('kind undecided (0.75 of bins have Re Y > 0; a point FRF needs '
+                                "0.9): read as transfer; pass frf_kind='point' if it is a point FRF")
+    as_transfer = run(quarter, frf_kind='transfer').lines[0]   # the computation is unchanged
+    assert line.regime == as_transfer.regime and not as_transfer.kind_undecided
+    np.testing.assert_array_equal(line.m, as_transfer.m)
+    assert json.loads(json.dumps(res.to_dict(), allow_nan=False))['lines'][0]['kind_undecided'] is True
+    assert not run(quarter, frf_kind='point').lines[0].kind_undecided      # forced: never
+    mixed = run(half).lines[0]
+    assert mixed.kind == 'transfer' and not mixed.kind_undecided
+    assert mixed.kind_fraction == pytest.approx(0.5, abs=0.01) and mixed.mass_reason == 'not a point FRF'
+    reversed_ = run(-quarter).lines[0]                     # a reversed point FRF at 0.25
+    assert reversed_.kind == 'transfer' and reversed_.kind_undecided
+    assert reversed_.mass_reason.startswith('kind undecided (0.25 of bins have Re Y > 0')
+    pool = ov.estimate_overlap([(_tf(f, quarter, units=['(m/s)/N']), 0),
+                                (_tf(f, half, units=['(m/s)/N']), 0)],
+                               measurement_type='vel', pooled=True).pooled
+    assert pool.kind == 'transfer' and pool.kind_undecided
+    assert pool.mass_reason == ("kind undecided in 1 of 2 lines: read as transfer; pass "
+                                "frf_kind='point' if they are point FRFs")
+    assert ov.KIND_UNDECIDED_FRACTION == 0.6

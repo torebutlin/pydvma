@@ -23,13 +23,19 @@ density ``n`` (modes per Hz), each with an interval. The routes:
 
 A calibrated point FRF also gives the mass ``M = n/(4*Re<Y>)`` (Woodhouse &
 Langley 2012, Eq 10), when its TF unit is a motion per newton
-(``motion_per_newton``).
+(``motion_per_newton``); a band's mass is shown only when its interval is
+within a factor ``MASS_MAX_SPREAD``. A line whose kind the signs of ``Re Y``
+leave in doubt (between ``KIND_UNDECIDED_FRACTION`` and ``POINT_FRACTION``)
+is read as transfer and flagged ``kind_undecided``.
 
 Each band is given one of the ``REGIMES``, which says which route its
 headline values come from:
 
 - ``'statistical'``: enough modes overlap for the variance route; ``m`` from
   route 2 and ``n = m/(eta*f)``.
+- ``'undecided'``: as 'statistical', with the same values, but the
+  overlap's interval reaches below ``SEPARATE_M``, so the peaks may be
+  separate.
 - ``'separate'``: the peaks are separate, or too few modes are expected for
   the variance route; ``n`` from the peak count (from the fitted count when
   there are fewer than ``MIN_PEAKS`` peaks and fitted modes) and
@@ -40,14 +46,19 @@ headline values come from:
   judges the raw width (see ``UNDER_RESOLVED_BINS`` for why).
 - ``'empty'``: too few bins, no measurable correlation width, or too few
   peaks; no headline values.
-- ``'noise'``: the band is at the noise floor; no headline values.
+- ``'noise'``: the band is at the noise floor, by a time record or a
+  coherence; or, with neither to tell, the variance reads at the top of the
+  tables, which noise, a smooth mode-free stretch and a high overlap all
+  give (a transfer FRF's statistic gets there by m of about 3 at R = 10).
+  No headline values.
 
 Several FRFs of one structure are estimated each, and with ``pooled=True``
 also together: the fluctuation statistics are the medians over the lines
 (the calibration curves are medians), the correlation is their mean, and
-the overlap's interval comes from a bootstrap over the lines. ``evidence``
-returns the arrays behind one band's estimate (correlation, calibration
-curve, peaks) for the app's evidence view.
+the overlap's interval comes from a bootstrap over the lines. The pooled
+band's regime is the lines' majority, an 'undecided' line voting as
+'statistical'. ``evidence`` returns the arrays behind one band's estimate
+(correlation, calibration curve, peaks) for the app's evidence view.
 
 The statistical background is that of statistical energy analysis (Lyon
 1969) and of the ensemble statistics of random systems (Langley & Brown
@@ -119,6 +130,12 @@ POINT_FRACTION = 0.9
 (at most ``1 - POINT_FRACTION`` classes it as a point FRF of reversed
 polarity)."""
 
+KIND_UNDECIDED_FRACTION = 0.6
+"""With ``frf_kind='auto'``, a line classed 'transfer' whose fraction of bins with
+``Re Y > 0`` is at least this, or at most ``1 - KIND_UNDECIDED_FRACTION``, is
+flagged ``kind_undecided``: it leans to a point FRF (or a reversed one) without
+reaching ``POINT_FRACTION``. It is still read as transfer."""
+
 SEPARATE_M = 0.5
 """Overlap below which the peaks are separate. Both the peak count's
 ``n_peaks*eta*f`` and, when it gives one, the variance route's ``m`` must
@@ -133,6 +150,11 @@ MIN_PEAKS = 2
 """Fewest counted peaks in a band without fitted modes; below it the band is
 'empty'."""
 
+MASS_MAX_SPREAD = 4.0
+"""Widest mass interval shown, as the ratio ``M_hi/M_lo``; a band whose mass
+interval is wider (or open at either end) has its mass hidden (NaN), with the
+reason."""
+
 MAX_ITER = 5
 """Not a limit on the corrected loss factor, which ``estimate_overlap``
 finds as the root of its fixed-point equation with a bracketing solver.
@@ -146,9 +168,10 @@ BOOTSTRAP_DRAWS = 500
 T60_ETA = 3 * math.log(10) / math.pi
 """Loss factor from a reverberation time: ``eta = T60_ETA / (f*T60)``."""
 
-REGIMES = ('statistical', 'separate', 'under-resolved', 'empty', 'noise')
+REGIMES = ('statistical', 'undecided', 'separate', 'under-resolved', 'empty', 'noise')
 """Band regimes; see the module docstring for each. The order breaks ties in the
-pooled result's majority vote: of regimes with equal counts, the first listed wins."""
+pooled result's majority vote: of regimes with equal counts, the first listed wins.
+The vote counts a line's 'undecided' as 'statistical' (both carry a variance ``m``)."""
 
 _TYPES = ('acc', 'vel', 'dsp')
 _FRF_KINDS = ('auto', 'point', 'transfer')
@@ -184,12 +207,13 @@ class LineResult:
     Attributes:
         label: the line's name, ``test_name`` or ``'line <i>'``, with ``' ch<k>'`` for a multi-column TfData; ``'pooled'`` for the pooled result.
         kind: 'point' or 'transfer', the kind the statistics and tables use.
-        kind_fraction: fraction of finite bins with ``Re Y > 0``, before any flip, over the band range outside 'noise' bands.
+        kind_fraction: fraction of finite bins with ``Re Y > 0``, before any flip, over the band range outside the bands the noise gates mark 'noise'.
+        kind_undecided: True when ``frf_kind`` was 'auto' and the line, classed 'transfer', has a ``kind_fraction`` of at least ``KIND_UNDECIDED_FRACTION`` or at most ``1 - KIND_UNDECIDED_FRACTION``: it may be a point FRF that misses ``POINT_FRACTION``. It is still read as transfer (transfer tables, no route 3, no mass), and ``mass_reason`` says so. For the pooled result, True when any line's is.
         polarity_flipped: True when the line read as a point FRF of reversed polarity and ``Y`` was negated.
         measurement_type: what the FRF measures, 'acc', 'vel' or 'dsp', as used.
         suggested_type: the measured-as type a point FRF's signs suggest, or None.
         regime: one of ``REGIMES`` per band.
-        reason: why the band has its regime, with any notes and cautions; for a 'statistical' band, which statistic set ``m`` (``estimate_overlap`` lists them).
+        reason: why the band has its regime, with any notes and cautions; for a 'statistical' or 'undecided' band, which statistic set ``m`` (``estimate_overlap`` lists them), and for an 'undecided' one the interval that reaches below ``SEPARATE_M``.
         n_bins: bins used in the band's statistics.
         hw_bins: raw correlation half-width ``w`` in bins (the 'under-resolved' gate judges it).
         eta: loss factor, table-corrected (raw ``w/f_c`` when 'under-resolved').
@@ -219,10 +243,10 @@ class LineResult:
         n_fit: density of fitted modes.
         eta_fit: mean loss factor of the fitted modes.
         fit_count: fitted modes in the band.
-        M: mass in kg, from a calibrated point FRF.
+        M: mass in kg, from a calibrated point FRF; NaN where the mass interval is wider than ``MASS_MAX_SPREAD`` (hidden, with the reason).
         M_lo: lower end of the mass's interval.
         M_hi: upper end of the mass's interval.
-        mass_reason: why the line has no mass: it cannot give one (not a point FRF, no TF unit, a unit that is not the measured-as type), or no band gives one; '' when some band has a mass. A band with a density ``n`` but no mass says why in its ``reason``; an 'empty' or 'noise' band has no ``n``.
+        mass_reason: why the line has no mass: it cannot give one (not a point FRF, or a kind left undecided; no TF unit; a unit that is not the measured-as type), or no band gives one (no density, ``Re<Y>`` not positive, or no mass interval within ``MASS_MAX_SPREAD``); '' when some band has a mass. A band with a density ``n`` but no mass says why in its ``reason``; an 'empty' or 'noise' band has no ``n``.
         Y_dir: band mean of the sliding direct field, complex.
         r: fluctuation variance statistic of ``band_statistics``.
         s: Re+Im statistic of ``band_statistics`` (point FRF only).
@@ -281,6 +305,7 @@ class LineResult:
     alpha_fit_lo: float
     alpha_fit_hi: float
     alpha_fit_modes: int
+    kind_undecided: bool = False     # last: the only field with a default
 
 
 def _blank_line(n_bands, **identity):
@@ -773,20 +798,26 @@ def _fill_alpha(line, fit):
 
 
 def _settle(line, k, fit, s, count, fc, B, kind, spacing, bands, alpha, tables, *,
-            lines=1, statistical=True, note='', pooled=False):
+            referenced, lines=1, statistical=True, note='', pooled=False):
     """Rule 6 of ``estimate_overlap`` for a band whose loss factor ``fit`` holds.
 
-    Fills the variance route's values, the regime ('statistical', 'separate'
-    or 'empty'), the headline values, and route 3 for a point FRF. ``count``
-    peaks were counted over ``lines`` bands of width ``B`` (the pooled
-    lines' bands together); ``statistical`` False keeps the band from
-    'statistical'; ``note`` leads the reason; ``pooled`` True says the
-    statistic is the median over the lines. A 'statistical' band's reason
-    says which statistic set ``m`` and whether it is a lower bound, and
-    cautions that the loss factor may read high when the raw half-width
-    ``line.hw_bins[k]`` is under ``HW_GEN`` bins.
+    Fills the variance route's values, the regime ('statistical',
+    'undecided', 'separate', 'noise' or 'empty'), the headline values, and
+    route 3 for a point FRF. ``count`` peaks were counted over ``lines``
+    bands of width ``B`` (the pooled lines' bands together); ``statistical``
+    False keeps the band from 'statistical' and 'undecided'; ``referenced``
+    False says there was no noise reference (no time record and no usable
+    coherence), so a would-be 'statistical' band whose ``m`` is a lower
+    bound at the top of the tables is 'noise'; ``note`` leads the reason;
+    ``pooled`` True says the statistic is the median over the lines. A
+    would-be 'statistical' band whose interval reaches below ``SEPARATE_M``
+    is 'undecided', with every value kept. A 'statistical' or 'undecided'
+    band's reason says which statistic set ``m`` and whether it is a lower
+    bound, and cautions that the loss factor may read high when the raw
+    half-width ``line.hw_bins[k]`` is under ``HW_GEN`` bins.
     """
     R_min, R_max = tables['R_grid'][0], tables['R_grid'][-1]
+    m_top = tables['m_grid'][-1]
     eta, inv, R = fit.eta, fit.inv, fit.R
     line.eta[k], line.eta_lo[k], line.eta_hi[k] = eta, fit.eta_lo, fit.eta_hi
     if fit.informative:
@@ -814,7 +845,14 @@ def _settle(line, k, fit, s, count, fc, B, kind, spacing, bands, alpha, tables, 
     else:
         why = ''
     notes = [] if fit.settled else ['did not settle (no bracketed root; the last iterate is used)']
-    if not why and statistical:
+    if not why and statistical and not referenced and inv.lower_bound and inv.m >= m_top:
+        # noise, a smooth mode-free stretch and a high overlap all read here, and with no
+        # time record or coherence nothing tells them apart; the reading stays
+        line.regime[k] = 'noise'
+        line.eta[k] = line.eta_lo[k] = line.eta_hi[k] = float('nan')
+        notes = [f'noise, no modes, or a high overlap: m reads at the top of the tables '
+                 f'({m_top:g}) and there is no time record or coherence to tell']
+    elif not why and statistical:
         line.regime[k] = 'statistical'
         what = 'Re Y' if kind == 'point' else '|Y|^2'
         how = (f'm from the median over the lines of the variance of {what}' if pooled
@@ -822,6 +860,11 @@ def _settle(line, k, fit, s, count, fc, B, kind, spacing, bands, alpha, tables, 
         if inv.lower_bound:
             how += ', a lower bound (the statistic reaches the flat part of the calibration curve)'
         notes.insert(0, how)
+        if fit.m_lo < SEPARATE_M:        # the interval reaches separate peaks: values kept
+            line.regime[k] = 'undecided'
+            notes.insert(1, f"undecided: the overlap's interval reaches below {SEPARATE_M:g} "
+                            f'(m {inv.m:.2g}, 16–84 % {fit.m_lo:.2g}–{fit.m_hi:.2g}), so the '
+                            'peaks may be separate')
         if line.hw_bins[k] < HW_GEN:     # passed the raw gate on a width that read high
             notes.append(f'near the resolution limit (raw half-width {line.hw_bins[k]:.1f} bins '
                          f'< {HW_GEN:g}): the loss factor may read high')
@@ -855,7 +898,8 @@ def _estimate_line(line, f, Y, rows, fc, f_lo, f_hi, kind, spacing, bands, alpha
     ``noise_Y2`` is the noise floor of ``|Y|^2`` from a time record (None
     without one), ``noise_why`` the gates' reason per band (``_noise_gates``)
     and ``gated`` True when a time record or a usable coherence was there to
-    gate with.
+    gate with (without one, ``_settle`` reads a band at the top of the tables
+    as 'noise').
 
     Returns the ``BandStats`` of each band, None where the band has fewer than
     ``MIN_BAND_BINS`` finite bins.
@@ -896,7 +940,8 @@ def _estimate_line(line, f, Y, rows, fc, f_lo, f_hi, kind, spacing, bands, alpha
             continue
 
         fit = _fit_band(st, c, B, count, kind, spacing, bands, alpha, tables)
-        _settle(line, k, fit, st.s, count, c, B, kind, spacing, bands, alpha, tables)
+        _settle(line, k, fit, st.s, count, c, B, kind, spacing, bands, alpha, tables,
+                referenced=gated)
     return stats
 
 
@@ -936,14 +981,30 @@ def _line_unit(tf, ch):
         return None
 
 
-def _fill_mass(line, unit):
+def _fill_mass(line, unit, lines=None):
     """Set ``M = n/(4*Re<Y>)`` per band with ``n``'s interval, on the SI mobility,
-    or ``mass_reason`` when the line cannot give a mass or no band gives one. A
-    band with a density ``n`` but no mass (``Re<Y>`` not positive) says so in its
-    reason."""
+    or ``mass_reason`` when the line cannot give a mass or no band gives one.
+
+    A band with a density ``n`` but no mass says why in its reason:
+    ``Re<Y>`` is not positive, or its mass interval is wider than
+    ``MASS_MAX_SPREAD`` (``M_hi/M_lo`` above it, ``M_lo`` not positive, or
+    an open or unknown end while ``M`` is finite), when ``M``, ``M_lo`` and
+    ``M_hi`` are hidden (NaN). A 'transfer' line flagged ``kind_undecided``
+    says so in ``mass_reason``, with its fraction; ``lines``, the pooled
+    result's lines, gives the count of flagged lines instead.
+    """
     motion, scale = motion_per_newton(unit)
     if line.kind != 'point':
-        line.mass_reason = 'not a point FRF'
+        if not line.kind_undecided:
+            line.mass_reason = 'not a point FRF'
+        elif lines is not None:
+            flagged = sum(L.kind_undecided for L in lines)
+            line.mass_reason = (f'kind undecided in {flagged} of {len(lines)} lines: read as '
+                                "transfer; pass frf_kind='point' if they are point FRFs")
+        else:
+            line.mass_reason = (f'kind undecided ({line.kind_fraction:.2f} of bins have Re Y > 0; '
+                                f'a point FRF needs {POINT_FRACTION:g}): read as transfer; pass '
+                                "frf_kind='point' if it is a point FRF")
     elif motion is None:
         line.mass_reason = 'set the TF unit in Calibrate to get a mass'
     elif motion != line.measurement_type:
@@ -960,9 +1021,20 @@ def _fill_mass(line, unit):
         for k in np.flatnonzero(has_n & ~good):
             note = 'no mass: Re<Y> is not positive'
             line.reason[k] = f'{line.reason[k]}; {note}' if line.reason[k] else note
+        had_mass = np.isfinite(line.M)
+        with np.errstate(divide='ignore', invalid='ignore'):
+            within = ((line.M_lo > 0) & np.isfinite(line.M_hi)
+                      & (line.M_hi / line.M_lo <= MASS_MAX_SPREAD))
+        for k in np.flatnonzero(had_mass & ~within):
+            note = (f'mass not shown: its interval {line.M_lo[k]:.2g}–{line.M_hi[k]:.2g} kg is '
+                    f'wider than ×{MASS_MAX_SPREAD:g}')
+            line.reason[k] = f'{line.reason[k]}; {note}' if line.reason[k] else note
+            line.M[k] = line.M_lo[k] = line.M_hi[k] = np.nan
         if not np.isfinite(line.M).any():
-            line.mass_reason = ('no band has a modal density n' if not has_n.any() else
-                                'Re<Y> is not positive in any band with a modal density n')
+            line.mass_reason = (
+                f"no band's mass interval is within ×{MASS_MAX_SPREAD:g}" if had_mass.any() else
+                'no band has a modal density n' if not has_n.any() else
+                'Re<Y> is not positive in any band with a modal density n')
 
 
 def _fill_decay(line, f, Y, fc, f_lo, f_hi, bands):
@@ -1000,7 +1072,10 @@ def _fill_decay(line, f, Y, fc, f_lo, f_hi, bands):
 
 
 def _majority(regimes):
-    """The most common of ``regimes``, ties broken in ``REGIMES`` order, and its count."""
+    """The most common of ``regimes``, ties broken in ``REGIMES`` order, and its count.
+    An 'undecided' regime counts as 'statistical' (both carry a variance ``m``), so the
+    result is never 'undecided'."""
+    regimes = ['statistical' if g == 'undecided' else g for g in regimes]
     best = max(REGIMES, key=regimes.count)       # max keeps the first of equal counts
     return best, regimes.count(best)
 
@@ -1150,24 +1225,36 @@ def _pooled_fit(fit, lo, hi, m_max):
                    m_lo=m_lo, m_hi=m_hi)
 
 
-def _pool(lines, line_stats, fc, f_lo, f_hi, spacing, bands, alpha, tables):
+def _pool(lines, line_stats, gates, fc, f_lo, f_hi, spacing, bands, alpha, tables):
     """The pooled ``LineResult`` of ``lines`` (one kind, one axis), its ``BandStats`` per
-    band (None where no line has statistics outside 'noise'), and per band whether the
-    variance route's pooled ``m`` is a lower bound."""
+    band (None where no line has statistics outside the bands the noise gates marked
+    'noise'), and per band whether the variance route's pooled ``m`` is a lower bound.
+
+    ``gates`` holds, per line, ``(referenced, why)``: whether the line had a noise
+    reference (a time record or a usable coherence) and the gates' reason per band
+    (``_noise_gates``). A band the gates marked 'noise' leaves its line out of the
+    pooled statistics; a band rule 6 read as 'noise' (at the top of the tables with no
+    reference) keeps it, as its statistics are sound and only their reading is in doubt.
+    The pooled band has a reference when any line that entered it had one.
+    """
     nan = float('nan')
     kind = lines[0].kind
     types = {line.measurement_type for line in lines}
     pool = _blank_line(fc.size, label='pooled', kind=kind, kind_fraction=nan,
                        polarity_flipped=False, suggested_type=None,
                        measurement_type=types.pop() if len(types) == 1 else '')
+    pool.kind_undecided = any(line.kind_undecided for line in lines)
     pooled_stats = [None] * fc.size
     lower_bound = [False] * fc.size
     for k in range(fc.size):
         c, B = fc[k], f_hi[k] - f_lo[k]
         regime, votes = _majority([line.regime[k] for line in lines])
-        note = f'{votes} of {len(lines)} lines are {regime}'
+        undecided = regime == 'statistical' and any(line.regime[k] == 'undecided'
+                                                    for line in lines)
+        note = (f'{votes} of {len(lines)} lines are '
+                + ('statistical or undecided' if undecided else regime))
         members = [i for i, line in enumerate(lines) if line_stats[i][k] is not None
-                   and line.n_bins[k] >= MIN_BAND_BINS and line.regime[k] != 'noise']
+                   and line.n_bins[k] >= MIN_BAND_BINS and not gates[i][1][k]]
         st = None
         if members:
             st = pooled_stats[k] = _mean_stats([line_stats[i][k] for i in members])
@@ -1197,8 +1284,8 @@ def _pool(lines, line_stats, fc, f_lo, f_hi, spacing, bands, alpha, tables):
                     fit = _pooled_fit(fit, lo, hi, float(tables['m_grid'][-1]))
             lower_bound[k] = bool(fit.informative and fit.inv.lower_bound)
             _settle(pool, k, fit, st.s, count, c, B, kind, spacing, bands, alpha, tables,
-                    lines=len(counted), statistical=regime == 'statistical', note=note,
-                    pooled=True)
+                    referenced=any(gates[i][0] for i in members), lines=len(counted),
+                    statistical=regime == 'statistical', note=note, pooled=True)
         elif regime in ('statistical', 'separate'):
             pool.regime[k] = 'empty'
             pool.reason[k] = f'{note}; no measurable correlation width in the mean over the lines'
@@ -1232,10 +1319,16 @@ def estimate_overlap(tf_data, channel=0, *, measurement_type='acc', frf_kind='au
     many in its reason ("constant values (a fill), not data"). The
     noise gates (rule 2 below) run first, since neither depends on the kind.
     The kind is then decided on the finite bins of the band range outside
-    'noise' bands (all of the band range when no band, or every band, is
-    'noise'): a point FRF has ``Re Y > 0`` on at least ``POINT_FRACTION`` of
-    them; one with ``Re Y > 0`` on at most ``1 - POINT_FRACTION`` is a
-    point FRF of reversed polarity and is negated. The 'auto' type is
+    the bands the gates mark 'noise' (all of the band range when no band,
+    or every band, is): a point FRF has ``Re Y > 0`` on at least
+    ``POINT_FRACTION`` of them; one with ``Re Y > 0`` on at most
+    ``1 - POINT_FRACTION`` is a point FRF of reversed polarity and is
+    negated. With ``frf_kind='auto'``, a line classed 'transfer' whose
+    fraction is at least ``KIND_UNDECIDED_FRACTION``, or at most
+    ``1 - KIND_UNDECIDED_FRACTION``, is flagged ``kind_undecided``: it is
+    still read as transfer (transfer tables, no route 3, no mass), and its
+    ``mass_reason`` gives the fraction and says to pass ``frf_kind='point'``
+    if it is a point FRF. The 'auto' type is
     suggested from the same bins (``fallback_type`` when they suggest none,
     as for a transfer FRF): the gates first run with the type the whole
     band range suggests, and run again when the bins outside 'noise' bands
@@ -1286,24 +1379,41 @@ def estimate_overlap(tf_data, channel=0, *, measurement_type='acc', frf_kind='au
        'separate' when the peak count's ``n_peaks*eta*f_c`` and the
        variance's ``m`` (when it gives one) are both below ``SEPARATE_M``;
        'statistical' when the variance gives ``m``, ``R`` lies in the
-       tables, ``m`` is not below them and ``m*R >= MIN_EXPECTED_MODES``;
-       else 'separate' with the peak count as a lower bound (the peaks may
-       merge), or 'empty' with fewer than ``MIN_PEAKS`` peaks and no fitted
-       modes in the band, with the reason.
+       tables, ``m`` is not below them and ``m*R >= MIN_EXPECTED_MODES``,
+       except that such a band is 'noise' when the line has no time record
+       and no usable coherence and ``m`` is a lower bound at the top of the
+       tables (the largest tabulated m, 30): noise, a smooth stretch with no
+       modes and a high overlap all read there (a transfer FRF's statistic
+       gets there by m of about 3 at R = 10), and nothing tells them apart
+       (reason "noise, no modes, or a high overlap: m reads at the top of
+       the tables (30) and there is no time record or coherence to tell");
+       and 'undecided' when its ``m_lo`` is below ``SEPARATE_M``, since the
+       peaks may then be separate (reason "undecided: the overlap's interval
+       reaches below 0.5 (m ..., 16–84 % ...–...), so the peaks may be
+       separate"); else 'separate' with the
+       peak count as a lower bound (the peaks may merge), or 'empty' with
+       fewer than ``MIN_PEAKS`` peaks and no fitted modes in the band, with
+       the reason.
 
-    Headline values: a 'statistical' band takes ``m`` from the variance
-    route and ``n = m/(eta*f_c)``, with ``n_lo = m_lo/(eta_hi*f_c)`` and
-    ``n_hi = m_hi/(eta_lo*f_c)``; a lower-bound ``m`` sets ``m_lower_bound``
-    and makes ``n_hi`` inf. A 'separate' or 'under-resolved' band takes
+    Headline values: a 'statistical' or 'undecided' band takes ``m`` from
+    the variance route and ``n = m/(eta*f_c)``, with
+    ``n_lo = m_lo/(eta_hi*f_c)`` and ``n_hi = m_hi/(eta_lo*f_c)``; a
+    lower-bound ``m`` sets ``m_lower_bound`` and makes ``n_hi`` inf. A
+    'separate' or 'under-resolved' band takes
     ``n = count/B`` from the peak count (the fitted count, route 'fit', when there are fewer than ``MIN_PEAKS`` peaks and fitted modes in the band), with the interval
     ``count -/+ sqrt(count)``, and ``m = n*eta*f_c``, whose interval
     multiplies the ends of the intervals of ``n`` and ``eta``; when it is
     a lower bound, ``n_hi`` and ``m_hi`` are inf and ``m_lower_bound`` is
-    set. An 'empty' or 'noise' band has no headline values.
+    set. An 'empty' or 'noise' band has no headline values (``eta``, ``m``,
+    ``n`` and their intervals NaN, no mass, ``m_route`` and ``n_route``
+    ''). A band that rule 6 read as 'noise' or 'empty' keeps the variance
+    route's ``m_var``, ``m_var_lo``, ``m_var_hi`` and ``n_var``, so the
+    reading can still be shown.
 
-    Every band has a reason. A 'statistical' band's says which statistic
-    set ``m`` ("m from the variance of Re Y" for a point FRF, "of |Y|^2"
-    for a transfer FRF) and, when ``m`` is a lower bound, that it is one.
+    Every band has a reason. A 'statistical' or 'undecided' band's says
+    which statistic set ``m`` ("m from the variance of Re Y" for a point
+    FRF, "of |Y|^2" for a transfer FRF) and, when ``m`` is a lower bound,
+    that it is one; an 'undecided' band's then gives ``m`` and its interval.
     When its raw half-width ``hw_bins`` is under ``HW_GEN`` (6) bins, the
     resolution the calibration tables were made at, the band keeps its
     values and the reason adds that it is near the resolution limit and the
@@ -1314,7 +1424,7 @@ def estimate_overlap(tf_data, channel=0, *, measurement_type='acc', frf_kind='au
     band whose raw width read higher still, at or above ``HW_GEN`` bins,
     is not flagged: it cannot be told from a resolved band.
 
-    Route 3 runs on the 'statistical' bands of a point FRF: ``m_reim`` reads
+    Route 3 runs on the 'statistical' and 'undecided' bands of a point FRF: ``m_reim`` reads
     the Re+Im statistic ``s`` off its own table columns at the same three
     ``R`` values as the variance route, with the same interval rule (none
     when the statistic fits every tabulated overlap), and
@@ -1326,16 +1436,28 @@ def estimate_overlap(tf_data, channel=0, *, measurement_type='acc', frf_kind='au
     scale, ``motion_per_newton``); ``M_lo`` and ``M_hi`` come from ``n_lo``
     and ``n_hi``, and a band without ``n`` has no mass. It needs a point
     FRF whose TF unit is a motion per newton that matches the
-    measured-as type in use; otherwise ``mass_reason`` says why, as it
-    does when no band gives a mass. A band with ``n`` whose ``Re<Y>`` is
-    not positive has no mass, and its reason says so.
+    measured-as type in use; otherwise ``mass_reason`` says why (for a
+    ``kind_undecided`` line, "kind undecided (<fraction> of bins have Re Y
+    > 0; a point FRF needs 0.9): read as transfer; pass frf_kind='point' if
+    it is a point FRF"), as it does when no band gives a mass. A band with
+    ``n`` whose ``Re<Y>`` is not positive has no mass, and its reason says
+    so. A band whose mass interval is wider than ``MASS_MAX_SPREAD``
+    (``M_hi/M_lo`` above it, or an end that is 0, infinite or unknown)
+    has its mass hidden: ``M``, ``M_lo`` and ``M_hi`` are NaN and its
+    reason says "mass not shown: its interval <lo>–<hi> kg is wider than
+    ×4"; when that leaves no band with a mass, ``mass_reason`` is "no
+    band's mass interval is within ×4". Since ``n``'s interval compounds
+    those of ``m`` and ``eta``, few 'statistical' bands at small R pass.
 
     Several lines are each estimated as above. With ``pooled`` they are also
     pooled into ``OverlapResult.pooled``, a ``LineResult`` labelled
     'pooled'. In each band:
 
     - the lines that enter are those with statistics (at least
-      ``MIN_BAND_BINS`` bins) outside 'noise'. Their ``r`` and ``s`` are
+      ``MIN_BAND_BINS`` bins) outside the bands the gates (rule 2) mark
+      'noise'; a band rule 6 read as 'noise' at the top of the tables
+      enters, as its statistics are sound and only their reading is in
+      doubt. Their ``r`` and ``s`` are
       the medians over the lines: the tables' curves are medians of one
       line's statistic, and the median of N lines estimates that median,
       while the mean of a heavy-tailed ``r`` (a transfer FRF's) lies above
@@ -1346,19 +1468,25 @@ def estimate_overlap(tf_data, channel=0, *, measurement_type='acc', frf_kind='au
       ``peak_count`` and ``fit_count`` are totals over the lines whose
       peaks were counted, ``n_peaks`` and ``n_fit`` divide those by the
       lines' bands together, and ``eta_fit`` is their mean;
-    - the regime is the lines' most common one, ties broken in ``REGIMES``
-      order, and the reason starts "k of N lines are <regime>" (then, for
-      an 'empty', 'noise' or 'under-resolved' band, those lines' commonest
-      reason, and for a 'statistical' one "m from the median over the
-      lines of the variance of ..."). A pooled
+    - the regime is the lines' most common one, a line's 'undecided'
+      counting as 'statistical' (both carry a variance ``m``), ties broken
+      in ``REGIMES`` order, and the reason starts "k of N lines are
+      <regime>" ("k of N lines are statistical or undecided" when an
+      'undecided' line was counted; then, for an 'empty', 'noise' or
+      'under-resolved' band, those lines' commonest reason, and for a
+      'statistical' or 'undecided' one "m from the median over the lines of
+      the variance of ..."). A pooled
       'statistical' or 'separate' band solves rule 6 on the pooled
       statistics: ``eta`` is the fixed point with the pooled ``w``, and
       ``m`` the inversion of the median ``r`` at ``R(eta)``. A pooled ``m``
       needs the majority
       'statistical' and passes the same checks as one line's (``R`` in the
-      tables, ``m`` not below them, ``m*R >= MIN_EXPECTED_MODES``); failing
-      them, or with a 'separate' majority, the band is 'separate' (or
-      'empty') as for one line, with ``n`` from the peaks of all the lines,
+      tables, ``m`` not below them, ``m*R >= MIN_EXPECTED_MODES``); it is
+      then 'statistical', or 'undecided' by the same rule on the pooled
+      interval, or 'noise' when it reads at the top of the tables and no
+      line that entered the band had a time record or a usable coherence.
+      Failing the checks, or with a 'separate' majority, the band is
+      'separate' (or 'empty') as for one line, with ``n`` from the peaks of all the lines,
       ``sum(count)/(n_lines*B)``, and the interval
       ``(sum(count) -/+ sqrt(sum(count)))/(n_lines*B)``, ``n_lines`` the
       lines whose peaks were counted (the fitted count when the peaks are
@@ -1391,7 +1519,9 @@ def estimate_overlap(tf_data, channel=0, *, measurement_type='acc', frf_kind='au
       no interval); an 'empty' or 'noise' majority gives no headline
       values;
     - the mass uses the pooled ``n`` and ``Y_dir`` when the lines share one
-      TF unit and one measured-as type. The per-line fields
+      TF unit and one measured-as type, with the same ``MASS_MAX_SPREAD``
+      rule. ``kind_undecided`` is True when any line's is (``mass_reason``
+      then counts those lines). The per-line fields
       (``kind_fraction``, ``suggested_type``, ``snr_db``, ``eta_decay``,
       the ``alpha_fit`` diagnostic) are NaN, None or False, and
       ``measurement_type`` is '' when the lines' types differ.
@@ -1406,7 +1536,7 @@ def estimate_overlap(tf_data, channel=0, *, measurement_type='acc', frf_kind='au
         channel: the TfData column, when ``tf_data`` is one TfData; a column of it, from 0.
         measurement_type: what the FRF measures, 'acc', 'vel' or 'dsp'; 'auto' takes the type a point FRF suggests (``suggest_measurement_type``) on the bins outside 'noise' bands, else ``fallback_type`` (a transfer FRF suggests none, and with ``frf_kind='transfer'`` no suggestion is taken).
         fallback_type: the type 'auto' resolves to when the FRF suggests none, 'acc', 'vel' or 'dsp' (the app passes its Fit card's setting); unused unless ``measurement_type`` is 'auto'.
-        frf_kind: 'auto' to detect point or transfer, or 'point' or 'transfer' to force it.
+        frf_kind: 'auto' to detect point or transfer, or 'point' or 'transfer' to force it; only 'auto' flags a line ``kind_undecided``.
         bands: 'octave' or 'third-octave'.
         f_range: ``(f_lo, f_hi)`` in Hz, ``f_lo < f_hi``, holding at least one whole band, or None for the default: from the lower edge of the lowest band of the ``bands`` ladder that holds at least ``MIN_BAND_BINS`` bins (from the first positive bin when none does) up to ``0.45*fs``, fs = 2*f[-1]; with several lines, the bins are counted on the finest line's axis (the smallest step) and the top is the largest of the lines' ``0.45*fs``. The per-band gates then judge each band's resolution, so the lowest bands of the default range often read 'empty' or 'under-resolved'.
         spacing: natural-frequency spacing model of the tables, one of 'wl', 'random' or 'even'.
@@ -1485,7 +1615,7 @@ def estimate_overlap(tf_data, channel=0, *, measurement_type='acc', frf_kind='au
     span = (f_lo[0], f_hi[-1])
 
     ratio = BAND_RATIOS[bands]
-    lines, inputs, line_stats = [], [], []
+    lines, inputs, line_stats, gates = [], [], [], []
     for (tf, ch, _), (label, f, df, H), td in zip(specs, data, records):
         sel = (f >= span[0]) & (f < span[1])
         rows = [(int(np.searchsorted(f, lo, side='left')), int(np.searchsorted(f, hi, side='left')))
@@ -1521,6 +1651,9 @@ def estimate_overlap(tf_data, channel=0, *, measurement_type='acc', frf_kind='au
         line = _blank_line(fc.size, label=label, kind=kind, kind_fraction=fraction,
                            polarity_flipped=flipped, measurement_type=mt,
                            suggested_type=suggested)
+        # leaning to a point FRF (or a reversed one) without reaching POINT_FRACTION
+        line.kind_undecided = bool(frf_kind == 'auto' and kind == 'transfer' and (
+            fraction >= KIND_UNDECIDED_FRACTION or fraction <= 1 - KIND_UNDECIDED_FRACTION))
         line.snr_db = snr
         fit_fn = np.zeros(0)
         if modal_data is not None:
@@ -1528,9 +1661,10 @@ def estimate_overlap(tf_data, channel=0, *, measurement_type='acc', frf_kind='au
             _fill_fit(line, fit, f_lo, f_hi)
             _fill_alpha(line, fit)
             fit_fn = fit[0]
+        referenced = noise_Y2 is not None or coherence is not None
         stats = _estimate_line(line, f, Y, rows, fc, f_lo, f_hi, kind, spacing, bands, alpha,
-                               tables, noise_Y2=noise_Y2, noise_why=why,
-                               gated=noise_Y2 is not None or coherence is not None)
+                               tables, noise_Y2=noise_Y2, noise_why=why, gated=referenced)
+        gates.append((referenced, why))
         _note_fill(line, rows, fill)
         _fill_mass(line, _line_unit(tf, ch))
         if band_decay and fc.size:
@@ -1547,15 +1681,15 @@ def estimate_overlap(tf_data, channel=0, *, measurement_type='acc', frf_kind='au
                                for name in ('point', 'transfer'))
             raise ValueError(f"pooled needs lines of one kind: {point} are point, "
                              f"{transfer} are transfer")
-        pool, pooled_stats, pooled_lower = _pool(lines, line_stats, fc, f_lo, f_hi, spacing, bands,
-                                                 alpha, tables)
+        pool, pooled_stats, pooled_lower = _pool(lines, line_stats, gates, fc, f_lo, f_hi, spacing,
+                                                 bands, alpha, tables)
         units = {_line_unit(tf, ch) for tf, ch, _ in specs}
         if not pool.measurement_type:
             pool.mass_reason = 'the lines are measured as different types'
         elif len(units) > 1:
             pool.mass_reason = 'the lines have different TF units'
         else:
-            _fill_mass(pool, units.pop())
+            _fill_mass(pool, units.pop(), lines=lines)
 
     settings = {'measurement_type': measurement_type, 'fallback_type': fallback_type,
                 'frf_kind': frf_kind, 'bands': bands,
@@ -1603,7 +1737,10 @@ def evidence(result: OverlapResult, band_index: int, line: int | str = 0) -> dic
     ``R = (f_hi - f_lo)/(eta*f_c)``, made non-increasing in m and rescaled
     for ``alpha``, as ``invert_m`` reads it. A band without a loss factor
     ('empty', 'noise') has NaN curves, and a band without statistics empty
-    correlation arrays; every key is always present.
+    correlation arrays; every key is always present. A band rule 6 read as
+    'noise' or 'empty' keeps its variance reading (``m``, ``m_lo``,
+    ``m_hi``, ``stat``) without a curve, and ``lower_bound`` is then False
+    for a line (it is judged on the curve) even where ``m_hi`` is inf.
 
     Returns a dict:
 
@@ -1615,8 +1752,8 @@ def evidence(result: OverlapResult, band_index: int, line: int | str = 0) -> dic
       ``others``, ``{spacing: med}`` for the other two;
     - ``stat``: the band's ``r``;
     - ``m``, ``m_lo``, ``m_hi``: the variance route's overlap ``m_var`` and
-      its interval (the headline ``m`` in a 'statistical' band), NaN when
-      the variance gives none;
+      its interval (the headline ``m`` in a 'statistical' or 'undecided'
+      band), NaN when the variance gives none;
     - ``lower_bound``: True when ``m`` is a lower bound: ``stat`` lies on
       the curve's flat part (for a pooled band of at least 3 lines, on the
       median curve's, or the bootstrap's 84th percentile is inf);
