@@ -798,6 +798,11 @@ is `dev/2026-12-05-overlap-validation.md`.
   run; mark it slow or cache its runs.
 - **Split `pydvma/overlap.py`** when plan 2 touches it: pooling and
   `evidence` are clean seams.
+- **The mass interval understates its error at low mode count.**
+  `M_lo`/`M_hi` carry the density's interval only, not the scatter of
+  `Re<Y>` when a band holds a few modes. See the Findings section of
+  `dev/2026-12-06-overlap-app-round.md`; the fix is in the core and
+  is Tore's call.
 
 Round 2 (2026-12-06, rulings R67–R77) acted on four of the report's
 proposals; the report's findings 1, 2, 4 and 22 give the counts.
@@ -841,6 +846,27 @@ proposals; the report's findings 1, 2, 4 and 22 give the counts.
   truth (Re⟨Y⟩ is fine, 0.7–1.5 of expected) and the mass reads low with
   it. The same n is the band's density, so the fix is in n, not in hiding
   the mass.
+
+### Overlap app follow-ups (2026-12-06)
+
+What the overlap app round (`dev/2026-12-06-overlap-app-round.md`) left
+open. The stage stays hidden (`?overlap=1`) until Tore has reviewed it.
+
+- **A shared axes component.** `EvidencePlot.svelte`,
+  `OverlapChart.svelte` and `PlotSurface.svelte` each draw their own axes
+  markup; one component would remove two copies.
+- **Figures ignore the chart zoom.** Save Figure on the Overlap stage
+  saves the full band range, not the zoomed window.
+- **The print path bridges interior NaN runs with a straight line,**
+  where the screen breaks the line (`minMaxDecimate`/`buildPlot`).
+- **The evidence panels draw in the accent colour,** not the colour of
+  the line they show.
+- **Every store update rebuilds all five charts.** Derive the η mode,
+  the focus and the zoom as primitives so that a change redraws only
+  what it affects.
+- **Unhide, after Tore's review:** take the stage out of `?overlap=1`
+  (the tab in the stage bar), add the two docs pages to the `mkdocs.yml`
+  nav and write a CHANGELOG entry (Task 12 of the plan).
 
 ## Backlog — hardware, acquisition & the next PC session
 
