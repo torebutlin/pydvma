@@ -80,7 +80,7 @@
   import { createMonitorStore } from './lib/stores/monitor';
   import { createBlaStore } from './lib/stores/bla';
   import { createOverlapStore } from './lib/stores/overlap';
-  import { createOverlapController } from './lib/overlap/controller';
+  import { connectOverlapController, createOverlapController } from './lib/overlap/controller';
   import { initTheme } from './lib/stores/theme';
   import { selectProvider, fetchServeConfig, deviceCapsFor } from './lib/audio/provider';
   import {
@@ -230,20 +230,17 @@
 
   // The overlap tool (`?overlap=1`): its store and controller exist only when
   // the page asked for it, so without the flag nothing here runs. The
-  // controller hears every change of the legend and of the derived TF
-  // results (the lines it estimates) and whether its stage is open.
+  // controller hears every change of the legend, the derived TF results and
+  // the modal fit (what the lines it estimates are built from) and whether
+  // its stage is open (`connectOverlapController`).
   const overlapOn = stageFlags(window.location.search).has('overlap');
   const overlap = overlapOn ? createOverlapStore() : undefined;
   const overlapController = overlap ? createOverlapController({ store: overlap, actions }) : undefined;
   if (overlapController) {
-    // A store subscription fires once on subscribe; skip that first call.
-    const quiet = (fn: () => void) => { let first = true; return () => { if (first) first = false; else fn(); }; };
-    const unsubs = [
-      selection.legendEntries.subscribe(quiet(() => overlapController.inputsChanged())),
-      actions.derived.subscribe(quiet(() => overlapController.inputsChanged())),
-      activeStage.subscribe((id) => overlapController.setActive(id === 'overlap')),
-    ];
-    onDestroy(() => { for (const u of unsubs) u(); overlapController.dispose(); });
+    const disconnect = connectOverlapController(overlapController, {
+      legendEntries: selection.legendEntries, derived: actions.derived, modal, activeStage,
+    });
+    onDestroy(() => { disconnect(); overlapController.dispose(); });
   }
 
   // ---- File I/O state (Task 13): working directory + autosave ----

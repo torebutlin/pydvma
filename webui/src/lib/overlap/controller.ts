@@ -9,6 +9,7 @@
  * previous result on screen; a Stop (a rejected promise) is reported as
  * information, not as an error.
  */
+import type { Readable } from 'svelte/store';
 import type { Actions } from '../analysis/actions';
 import { createLiveCalc } from '../analysis/liveCalc';
 import { ENGINE_STOPPED_MESSAGE, isEngineStopped } from '../stores/engine';
@@ -159,4 +160,33 @@ export function createOverlapController(deps: {
   }
 
   return { calc, schedule, setActive, inputsChanged, loadEvidence, dispose };
+}
+
+export type OverlapController = ReturnType<typeof createOverlapController>;
+
+/**
+ * Wire `ctl` to the app's stores (App calls this only with `?overlap=1`).
+ * A change of anything the lines are built from marks the result stale, or
+ * schedules a recompute while the stage is open (`inputsChanged`): the
+ * legend (which lines are visible), the derived TF results (their data) and
+ * the modal fit (each line's fit column, the fit matrix behind the + markers
+ * and the α hint, and the Fit card's type that 'auto' falls back to).
+ * `activeStage` opens and closes the stage. A store calls its subscriber
+ * once on subscribe; that first call is not a change and is skipped.
+ * Returns a function that unsubscribes them all.
+ */
+export function connectOverlapController(ctl: OverlapController, sources: {
+  legendEntries: Readable<unknown>;
+  derived: Readable<unknown>;
+  modal: Readable<unknown>;
+  activeStage: Readable<string>;
+}): () => void {
+  const quiet = (fn: () => void) => { let first = true; return () => { if (first) first = false; else fn(); }; };
+  const unsubs = [
+    sources.legendEntries.subscribe(quiet(() => ctl.inputsChanged())),
+    sources.derived.subscribe(quiet(() => ctl.inputsChanged())),
+    sources.modal.subscribe(quiet(() => ctl.inputsChanged())),
+    sources.activeStage.subscribe((id) => ctl.setActive(id === 'overlap')),
+  ];
+  return () => { for (const u of unsubs) u(); };
 }

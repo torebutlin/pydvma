@@ -1,6 +1,7 @@
-import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { createOverlapStore } from '../../src/lib/stores/overlap';
-import { createOverlapController } from '../../src/lib/overlap/controller';
+import { writable, type Writable } from 'svelte/store';
+import { connectOverlapController, createOverlapController } from '../../src/lib/overlap/controller';
 import { type OverlapInputs, type OverlapLineInput, type OverlapSettings } from '../../src/lib/overlap/payload';
 import type { OverlapEvidence, OverlapResult } from '../../src/lib/overlap/types';
 import { EngineStoppedError, ENGINE_STOPPED_MESSAGE } from '../../src/lib/stores/engine';
@@ -319,4 +320,48 @@ test('a calc start clears the error and the info', async () => {
   const p2 = ctl.calc();
   expect(store.get().info).toBe('');
   calcs[1].d.resolve(result()); await p2;
+});
+
+describe('connectOverlapController', () => {
+  function wired() {
+    const h = setup(1);
+    const src = {
+      legendEntries: writable<unknown>([]), derived: writable<unknown>({}),
+      modal: writable<unknown>({ modes: [] }), activeStage: writable('tf'),
+    };
+    const off = connectOverlapController(h.ctl, src);
+    return { ...h, src, off };
+  }
+  async function firstResult(h: ReturnType<typeof wired>) {
+    h.src.activeStage.set('overlap');
+    const p = h.ctl.calc(); h.calcs[0].d.resolve(result()); await p;
+    h.src.activeStage.set('tf');
+  }
+
+  test('subscribing is not a change: opening the stage after a result does not recompute', async () => {
+    const h = wired();
+    await firstResult(h);
+    h.src.activeStage.set('overlap');
+    expect(h.calcs.length).toBe(1);
+  });
+
+  for (const key of ['legendEntries', 'derived', 'modal'] as const) {
+    test(`a ${key} change while the stage is closed recomputes once on opening`, async () => {
+      const h = wired();
+      await firstResult(h);
+      (h.src[key] as Writable<unknown>).set({ changed: key });
+      expect(h.calcs.length).toBe(1);
+      h.src.activeStage.set('overlap');
+      expect(h.calcs.length).toBe(2);
+    });
+  }
+
+  test('the returned function unsubscribes', async () => {
+    const h = wired();
+    await firstResult(h);
+    h.off();
+    h.src.modal.set({ modes: [1] });
+    h.src.activeStage.set('overlap');
+    expect(h.calcs.length).toBe(1);
+  });
 });
