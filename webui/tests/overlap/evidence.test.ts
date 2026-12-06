@@ -47,6 +47,16 @@ describe('captions', () => {
     expect(p).toContain('per line');
     expect(p).not.toContain('0 peaks');
   });
+  it('peaks: one peak is singular', () => {
+    expect(peaksCaption(ev({ peaks: [4] }), 1)).toBe('1 peak counted, 1 expected at this m');
+  });
+  it('pooled peaks: the + clause only when the first line has fitted modes', () => {
+    expect(peaksCaption(ev({ fitFn: Float64Array.of(910.5, 954.2) }), 3.4, true))
+      .toBe('peaks are counted per line, not on the pooled |Y|; + marks the first line’s fitted modes');
+    expect(peaksCaption(ev(), 3.4, true)).toBe('peaks are counted per line, not on the pooled |Y|');
+    expect(peaksCaption(ev({ fitFn: Float64Array.of(NaN) }), 3.4, true))
+      .toBe('peaks are counted per line, not on the pooled |Y|');
+  });
 });
 
 describe('captions with NaN', () => {

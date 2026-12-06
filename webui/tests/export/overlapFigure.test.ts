@@ -265,7 +265,7 @@ describe('every character an overlap figure prints is in the figure font', () =>
     const variants: OverlapEvidence[] = [
       ev(), ev({ regime: 'under-resolved' }), ev({ hwBins: NaN }), ev({ lowerBound: true, m: 2.5 }),
       ev({ mHi: Infinity }), ev({ mLo: NaN, mHi: NaN }), ev({ m: NaN, mLo: NaN, mHi: NaN }),
-      ev({ wHz: NaN, hwBins: NaN }), ev({ peaks: [] }),
+      ev({ wHz: NaN, hwBins: NaN }), ev({ peaks: [] }), ev({ peaks: [4] }), ev({ fitFn: F([]) }),
     ];
     for (const e of variants) {
       for (const pooledLine of [false, true]) {

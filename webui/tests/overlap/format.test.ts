@@ -33,6 +33,11 @@ describe('numbers', () => {
     expect(fmtNum(Infinity)).toBe('∞');
     expect(fmtNum(1234)).toBe('1200');
   });
+  it('fmtNum prints an exact zero as 0, not 0.0', () => {
+    expect(fmtNum(0)).toBe('0');
+    expect(fmtNum(-0)).toBe('0');
+    expect(fmtNum(0.04)).toBe('0.040');
+  });
   it('fmtHz', () => {
     expect(fmtHz(1000)).toBe('1 kHz');
     expect(fmtHz(1259)).toBe('1.26 kHz');
@@ -58,6 +63,17 @@ describe('readoutLine', () => {
     const s = readoutLine(p, makeResult([p]), 0);
     expect(s).toContain('14 peaks');
     expect(s).not.toContain('expected');
+  });
+  it('says peak for one peak and peaks otherwise', () => {
+    const one = full(); one.peakCount = Float64Array.of(1); one.nRoute = ['peaks'];
+    expect(readoutLine(one, makeResult([one]), 0)).toContain(' · 1 peak');
+    expect(readoutLine(one, makeResult([one]), 0)).not.toContain('1 peaks');
+    const none = full(); none.peakCount = Float64Array.of(0); none.nRoute = ['peaks'];
+    expect(readoutLine(none, makeResult([none]), 0)).toContain(' · 0 peaks');
+  });
+  it('reads an exact zero lower end as 0', () => {
+    const l = full(); l.m = Float64Array.of(0.49); l.mLo = Float64Array.of(0); l.mHi = Float64Array.of(0.97);
+    expect(readoutLine(l, makeResult([l]), 0)).toContain(' · m 0.49 (0–0.97) · ');
   });
   it('adds the mass', () => {
     const l = makeLine(1, { M: Float64Array.of(2.5), MLo: Float64Array.of(2.1), MHi: Float64Array.of(3) });

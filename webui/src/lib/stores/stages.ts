@@ -13,7 +13,7 @@ import type { ViewId } from './viewstate';
 export interface StageDef {
   id: 'setup' | 'acquire' | 'live' | 'time' | 'frequency' | 'tf' | 'bla' | 'sono' | 'fit' | 'overlap' | 'export';
   label: string;
-  view: ViewId | null;               // null = keeps current view (export) or own render (live)
+  view: ViewId | null;               // null = keeps current view (export) or own render (live, overlap)
   needs: 'none' | 'liveSource' | 'fitEngine';
   /**
    * How finished the stage is. Absent: finished. `'beta'`: listed for
@@ -41,8 +41,9 @@ export const STAGES: StageDef[] = [
   { id: 'frequency', label: 'Frequency', view: 'frequency', needs: 'none' },
   { id: 'tf', label: 'TF', view: 'tf', needs: 'none' },
   { id: 'fit', label: 'Fit', view: 'tf', needs: 'fitEngine' },
-  // The experimental modal-overlap tool: no view of its own yet, so the plot
-  // region keeps the current view while it is open. Listed only with `?overlap=1`.
+  // The experimental modal-overlap tool, listed only with `?overlap=1`. It is
+  // none of the plot views (view null): App shows its own region for it, the
+  // overlap charts (`components/overlap/OverlapView.svelte`).
   { id: 'overlap', label: 'Overlap', view: null, needs: 'fitEngine', flag: 'overlap' },
   { id: 'sono', label: 'Sonogram', view: 'sono', needs: 'none' },
   // Schoukens BLA ("Nonlin"): a measurement stage — it DRIVES the output and

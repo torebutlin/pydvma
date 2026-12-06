@@ -22,12 +22,18 @@ function sig(v: number, digits: number): string {
   return s.includes('e') ? String(Number(s)) : s;
 }
 
-/** Two significant figures; '' for NaN, '∞' / '-∞' for infinities. */
+/** Two significant figures; '' for NaN, '∞' / '-∞' for infinities, '0' for an exact zero. */
 export function fmtNum(v: number): string {
   if (Number.isNaN(v)) return '';
   if (v === Infinity) return '∞';
   if (v === -Infinity) return '-∞';
+  if (v === 0) return '0';  // toPrecision gives '0.0', which claims a precision zero has not
   return sig(v, 2);  // 1234 reads 1200, not 1.2e+3
+}
+
+/** `count` and `noun`, plural except for exactly one ('1 peak', '3 peaks', '0 peaks'). */
+export function countOf(count: number, noun: string): string {
+  return `${count} ${noun}${count === 1 ? '' : 's'}`;
 }
 
 const trim3 = (v: number): string => String(Number(v.toPrecision(3)));
@@ -67,7 +73,7 @@ export function readoutLine(line: OverlapLine, r: OverlapResult, k: number): str
     const route = line.nRoute[k];
     const expected = !Number.isNaN(n) && route !== 'peaks' && route !== 'fit' && !Number.isNaN(lo + hi)
       ? ` / ${Math.round(n * (hi - lo))} expected` : '';
-    parts.push(`${Math.round(pc)} peaks${expected}`);
+    parts.push(`${countOf(Math.round(pc), 'peak')}${expected}`);
   }
   const M = line.M[k];
   if (!Number.isNaN(M)) parts.push(`M ${fmtNum(M)} kg${interval(line.MLo[k], line.MHi[k])}`);

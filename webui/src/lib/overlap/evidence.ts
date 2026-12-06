@@ -3,7 +3,7 @@
  * the captions that say what each panel shows, the plot extents, and
  * stepping from band to band. The view is `components/overlap/OverlapEvidence.svelte`.
  */
-import { fmtNum } from './format';
+import { countOf, fmtNum } from './format';
 import type { OverlapEvidence, OverlapResult } from './types';
 
 export type EvidencePanel = 'correlation' | 'curve' | 'peaks';
@@ -75,11 +75,16 @@ export function curveKey(others: string[]): CurveKeyRow[] {
 /**
  * What the peaks panel says: the peaks counted against the number expected
  * from the estimate (`expected` = n·B; NaN leaves it out). For the pooled
- * line no peaks are counted on the pooled |Y|, so the caption says so.
+ * line no peaks are counted on the pooled |Y|, so the caption says so, and
+ * says what the + marks are when the first line has fitted modes in the
+ * band (none are drawn otherwise).
  */
 export function peaksCaption(e: OverlapEvidence, expected: number, pooled = false): string {
-  if (pooled) return 'peaks are counted per line, not on the pooled |Y|; + marks the first line’s fitted modes';
-  const head = `${e.peaks.length} peaks counted`;
+  if (pooled) {
+    const head = 'peaks are counted per line, not on the pooled |Y|';
+    return Array.from(e.fitFn).some(Number.isFinite) ? `${head}; + marks the first line’s fitted modes` : head;
+  }
+  const head = `${countOf(e.peaks.length, 'peak')} counted`;
   return Number.isFinite(expected) ? `${head}, ${Math.round(expected)} expected at this m` : head;
 }
 
