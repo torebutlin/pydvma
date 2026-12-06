@@ -1820,10 +1820,11 @@ def main(argv=None):
             "line's time record.",
             f"- Constants (shipped): MIN_BAND_BINS {ov.MIN_BAND_BINS}, UNDER_RESOLVED_BINS "
             f"{ov.UNDER_RESOLVED_BINS}, NOISE_MARGIN_DB {ov.NOISE_MARGIN_DB}, COHERENCE_MIN "
-            f"{ov.COHERENCE_MIN}, POINT_FRACTION {ov.POINT_FRACTION}, SEPARATE_M {ov.SEPARATE_M}, "
-            f"MIN_EXPECTED_MODES {ov.MIN_EXPECTED_MODES}, MIN_PEAKS {ov.MIN_PEAKS}, MAX_ITER "
-            f"{ov.MAX_ITER}, BOOTSTRAP_DRAWS {ov.BOOTSTRAP_DRAWS}, T60_ETA = 3·ln(10)/π = "
-            f"{ov.T60_ETA:.4f}.",
+            f"{ov.COHERENCE_MIN}, POINT_FRACTION {ov.POINT_FRACTION}, KIND_UNDECIDED_FRACTION "
+            f"{ov.KIND_UNDECIDED_FRACTION}, SEPARATE_M {ov.SEPARATE_M}, MASS_MAX_SPREAD "
+            f"{ov.MASS_MAX_SPREAD}, MIN_EXPECTED_MODES {ov.MIN_EXPECTED_MODES}, MIN_PEAKS "
+            f"{ov.MIN_PEAKS}, MAX_ITER {ov.MAX_ITER}, BOOTSTRAP_DRAWS {ov.BOOTSTRAP_DRAWS}, "
+            f"T60_ETA = 3·ln(10)/π = {ov.T60_ETA:.4f}.",
             f'- Run time: {t_run:.0f} s for all files (estimates, fits, pooling), this machine.',
             '']
     out += section_datasets(files)

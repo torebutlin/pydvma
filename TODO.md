@@ -817,8 +817,11 @@ proposals; the report's findings 1, 2, 4 and 22 give the counts.
   `MASS_MAX_SPREAD`):** 98 of 132 instrument masses hidden.
 - ~~Finding 4(b): flag a kind between point and transfer.~~ **Done (R71,
   `kind_undecided`):** 21 of 104 lines flagged, but only 2 of the 10
-  brake H11 lines (the other eight read 0.56–0.59), and most flagged
-  lines are transfer FRFs, so on these data it does not separate the two.
+  brake H11 lines (the other eight read 0.56–0.59) and none of the 4 H12
+  lines (transfer by name); the other 19 are lines whose kind no name
+  states, some perhaps point (the brake disc's three lines read 0.37,
+  0.495, 0.80, the pin sets' pattern; beam ch2 0.87). Untested beyond the
+  H11 lines, where it catches 2 of 10.
 - **Finding 1(b): the noise share from the correlation itself.** The drop
   between lag 0 and the fitted curve extrapolated to lag 0 is the
   uncorrelated part; gate on it as the time-record gate does. This would
