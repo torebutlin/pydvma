@@ -109,22 +109,9 @@
   const selBand = $derived(result && ov.selected !== null && ov.selected.band < result.fc.length
     ? ov.selected.band : null);
 
-  // The shading follows the pooled estimate when there is one: a result that
-  // brings a pooled line where the last one had none moves the focus to it.
-  // Later results (and a return to the stage) keep the focus the user chose
-  // (a click, or ‹ ›).
-  let hadPooled = untrack(() => overlap.get().result?.pooled != null);
-  $effect(() => {
-    if (!result) return;
-    const has = result.pooled !== null;
-    if (has && !hadPooled) {
-      overlap.setFocus('pooled');
-      // A kept selection follows the shading, so the readout and the evidence do too.
-      const sel = overlap.get().selected;
-      if (sel) overlap.select({ band: sel.band, line: 'pooled' });
-    }
-    hadPooled = has;
-  });
+  // (A result that first brings a pooled line moves the focus and a kept
+  // selection to it: the store's `setResult` does that, so it also holds for
+  // a result that lands while the stage is closed.)
 
   function onSelect(band: number, line: number | 'pooled' | null): void {
     if (!result) return;

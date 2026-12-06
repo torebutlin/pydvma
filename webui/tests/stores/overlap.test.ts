@@ -4,10 +4,11 @@ import { DEFAULT_OVERLAP_SETTINGS, type OverlapInputs } from '../../src/lib/over
 import type { OverlapResult } from '../../src/lib/overlap/types';
 
 const inputs: OverlapInputs = { lines: [], leftOut: [], fallbackType: 'acc', fitMatrix: null };
-function result(nBands: number, nLines: number, pooled: boolean): OverlapResult {
+function result(nBands: number, nLines: number, pooled: boolean, fc?: number[]): OverlapResult {
   const line = { label: 'x' } as never;
   return {
-    fc: new Float64Array(nBands), fLo: new Float64Array(nBands), fHi: new Float64Array(nBands),
+    fc: fc ? Float64Array.from(fc) : new Float64Array(nBands),
+    fLo: new Float64Array(nBands), fHi: new Float64Array(nBands),
     bands: 'third-octave', settings: {}, lines: Array.from({ length: nLines }, () => line),
     pooled: pooled ? line : null, pooledRefused: '', timeRecord: [],
   };
@@ -114,4 +115,63 @@ test('setResult drops the evidence when its view is closed, keeps it while open'
   st.setResult(result(5, 2, false), inputs, DEFAULT_OVERLAP_SETTINGS);   // recompute while closed
   expect(st.get().selected).toEqual({ band: 2, line: 0 });
   expect(st.get().evidence).toBeNull();                                  // reopening reloads it
+});
+
+test('a kept selection is cleared when the bands change, and kept while they are the same', () => {
+  const st = createOverlapStore();
+  const octave = [500, 1000, 2000];
+  st.setResult(result(3, 1, false, octave), inputs, DEFAULT_OVERLAP_SETTINGS);
+  st.select({ band: 1, line: 0 });
+  st.setResult(result(3, 1, false, [...octave]), inputs, DEFAULT_OVERLAP_SETTINGS);
+  expect(st.get().selected).toEqual({ band: 1, line: 0 });
+  // Third octaves over another range: the same count of bands, other centres.
+  st.setResult(result(3, 1, false, [800, 1000, 1250]), inputs, DEFAULT_OVERLAP_SETTINGS);
+  expect(st.get().selected).toBeNull();
+  // A different count of bands, the first ones the same.
+  st.select({ band: 1, line: 0 });
+  st.setResult(result(4, 1, false, [800, 1000, 1250, 1600]), inputs, DEFAULT_OVERLAP_SETTINGS);
+  expect(st.get().selected).toBeNull();
+});
+
+test('a cleared selection takes its evidence with it, even with the view open', () => {
+  const st = createOverlapStore();
+  st.setResult(result(3, 1, false, [500, 1000, 2000]), inputs, DEFAULT_OVERLAP_SETTINGS);
+  st.select({ band: 1, line: 0 });
+  st.openEvidence(true);
+  st.setEvidence({ m: 1 } as never);
+  st.setResult(result(3, 1, false, [800, 1000, 1250]), inputs, DEFAULT_OVERLAP_SETTINGS);
+  expect(st.get().evidence).toBeNull();
+});
+
+test('a result that first brings a pooled line moves the focus to it, with a kept selection', () => {
+  const st = createOverlapStore();
+  st.setResult(result(3, 2, false), inputs, DEFAULT_OVERLAP_SETTINGS);
+  st.select({ band: 1, line: 1 });
+  st.setFocus(1);
+  st.openEvidence(true);
+  st.setEvidence({ m: 1 } as never);
+  st.setResult(result(3, 2, true), inputs, DEFAULT_OVERLAP_SETTINGS);
+  expect(st.get().focus).toBe('pooled');
+  expect(st.get().selected).toEqual({ band: 1, line: 'pooled' });
+  expect(st.get().evidence).toBeNull();          // line 1's evidence, not the pooled line's
+});
+
+test('a later pooled result keeps the focus and selection the user chose', () => {
+  const st = createOverlapStore();
+  st.setResult(result(3, 2, true), inputs, DEFAULT_OVERLAP_SETTINGS);
+  expect(st.get().focus).toBe('pooled');         // the first result already brings one
+  st.setFocus(0);
+  st.select({ band: 2, line: 0 });
+  st.setResult(result(3, 2, true), inputs, DEFAULT_OVERLAP_SETTINGS);
+  expect(st.get().focus).toBe(0);
+  expect(st.get().selected).toEqual({ band: 2, line: 0 });
+});
+
+test('the pooled focus rule fires again after a result without a pooled line', () => {
+  const st = createOverlapStore();
+  st.setResult(result(3, 2, true), inputs, DEFAULT_OVERLAP_SETTINGS);
+  st.setResult(result(3, 2, false), inputs, DEFAULT_OVERLAP_SETTINGS);
+  st.setFocus(1);
+  st.setResult(result(3, 2, true), inputs, DEFAULT_OVERLAP_SETTINGS);
+  expect(st.get().focus).toBe('pooled');
 });

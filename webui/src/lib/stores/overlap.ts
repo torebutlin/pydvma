@@ -49,6 +49,13 @@ function lineExists(r: OverlapResult, line: number | 'pooled'): boolean {
   return line === 'pooled' ? r.pooled !== null : Number.isInteger(line) && line >= 0 && line < r.lines.length;
 }
 
+/** Whether `b` has the same bands as `a`: the same count and centre frequencies. */
+function sameBands(a: OverlapResult | null, b: OverlapResult): boolean {
+  if (a === null || a.fc.length !== b.fc.length) return false;
+  for (let k = 0; k < a.fc.length; k++) if (!Object.is(a.fc[k], b.fc[k])) return false;
+  return true;
+}
+
 export function createOverlapStore() {
   const { subscribe, update } = writable<OverlapState>(initial());
   const set = (patch: Partial<OverlapState>) => update((s) => ({ ...s, ...patch }));
@@ -59,21 +66,38 @@ export function createOverlapStore() {
       update((s) => ({ ...s, settings: { ...s.settings, ...partial } })),
     /**
      * Land a result with the inputs and settings it came from. Clears the
-     * error. A selection stays only while its band and line still exist; the
-     * focus stays while its line exists, else falls back to line 0 ('pooled'
-     * is kept only while the result has a pooled estimate).
+     * error.
+     *
+     * A selection stays only while the bands are the same as the last
+     * result's (the same count and centre frequencies: an index into octave
+     * bands means another frequency in third octaves) and its line still
+     * exists. The focus stays while its line exists, else falls back to line
+     * 0 ('pooled' is kept only while the result has a pooled estimate).
+     *
+     * The shading follows the pooled estimate when there is one: a result
+     * that brings a pooled line where the last result had none moves the
+     * focus to it, and a kept selection's line with it, so the readout and
+     * the evidence match the shading. Later results keep the focus the user
+     * chose (a click, or ‹ ›). The rule lives here, not in the view, so a
+     * result that lands while the stage is closed follows it too.
      */
     setResult(result: OverlapResult, inputs: OverlapInputs, settings: OverlapSettings) {
       update((s) => {
         const sel = s.selected;
-        const keep = sel !== null && sel.band >= 0 && sel.band < result.fc.length && lineExists(result, sel.line);
+        const keep = sel !== null && sameBands(s.result, result) && lineExists(result, sel.line);
+        const toPooled = result.pooled !== null && (s.result === null || s.result.pooled === null);
+        let selected = keep ? sel : null;
+        if (selected !== null && toPooled) selected = { band: selected.band, line: 'pooled' };
+        const focus = toPooled ? 'pooled' : lineExists(result, s.focus) ? s.focus : 0;
+        // Evidence is kept only while its view is open (the controller reloads it then)
+        // and the selection is unchanged; a closed view must not come back showing an
+        // older result's band.
+        const sameCell = keep && selected !== null && selected.line === sel!.line;
         return {
           ...s, result, inputs, resultSettings: { ...settings }, error: '', info: '',
-          selected: keep ? sel : null,
-          focus: lineExists(result, s.focus) ? s.focus : 0,
-          // Evidence is kept only while its view is open (the controller reloads it then);
-          // a closed view must not come back showing an older result's band.
-          evidence: keep && s.evidenceOpen ? s.evidence : null,
+          selected, focus,
+          evidence: sameCell && s.evidenceOpen ? s.evidence : null,
+          evidenceError: sameCell ? s.evidenceError : '',
         };
       });
     },
