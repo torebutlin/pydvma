@@ -21,7 +21,7 @@
   import EvidencePlot from './EvidencePlot.svelte';
   import type { OverlapEvidence } from '../../lib/overlap/types';
   import {
-    correlationCaption, curveCaption, evidenceShown, finiteExtent, padExtent, peaksCaption,
+    correlationCaption, curveCaption, curveKey, evidenceShown, finiteExtent, padExtent, peaksCaption,
   } from '../../lib/overlap/evidence';
 
   let {
@@ -47,7 +47,6 @@
   } = $props();
 
   const INK = 'var(--indigo, #4f46e5)';
-  const FAINT = ['var(--muted, #66708a)', 'var(--muted, #66708a)'];
 
   /** A polyline path through the finite points of (x, y), broken at gaps. */
   function pathOf(x: ArrayLike<number>, y: ArrayLike<number>, sx: (v: number) => number,
@@ -161,13 +160,19 @@
           <EvidencePlot xDomain={mDom} yDomain={rDom} xLog xLabel="modal overlap m" yLabel="statistic r"
             label="Calibration curve of r against m">
             {#snippet children({ sx, sy, pw, ph })}
-              {#each Object.entries(ev.curve.others) as [name, y], i (name)}
-                <path d={pathOf(ev.curve.mGrid, y, sx, sy)} fill="none" stroke={FAINT[i % FAINT.length]}
-                  stroke-width="1.2" opacity="0.3" />
-                <text class="olab" x={pw - 4} y={11 + 11 * i} text-anchor="end" opacity="0.7">{name}</text>
+              {@const key = curveKey(Object.keys(ev.curve.others))}
+              {#each key.filter((k) => !k.used) as k (k.name)}
+                <path d={pathOf(ev.curve.mGrid, ev.curve.others[k.name], sx, sy)} fill="none"
+                  stroke="var(--muted, #66708a)" stroke-width="1.2" stroke-dasharray={k.dash} opacity="0.3" />
+              {/each}
+              <!-- The key: one row per spacing, stacked top right; the first is the median's. -->
+              {#each key as k, i (k.name)}
+                <line x1={pw - 92} x2={pw - 76} y1={9 + 11 * i} y2={9 + 11 * i} stroke={k.used ? INK : 'var(--muted, #66708a)'}
+                  stroke-width="1.5" stroke-dasharray={k.dash} opacity={k.used ? 1 : 0.6} />
+                <text class="olab" x={pw - 72} y={12 + 11 * i}>{k.name}{k.used ? ' (used)' : ''}</text>
               {/each}
               {#if Number.isFinite(ev.m) && Number.isFinite(ev.mLo)}
-                {@const x0 = sx(ev.mLo)}
+                {@const x0 = ev.mLo > 0 ? sx(ev.mLo) : 0}
                 {@const x1 = Number.isFinite(ev.mHi) ? sx(ev.mHi) : pw}
                 <rect x={Math.min(x0, x1)} y="0" width={Math.abs(x1 - x0)} height={ph} fill={INK} opacity="0.1" />
               {/if}

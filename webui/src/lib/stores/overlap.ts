@@ -71,7 +71,9 @@ export function createOverlapStore() {
           ...s, result, inputs, resultSettings: { ...settings }, error: '', info: '',
           selected: keep ? sel : null,
           focus: lineExists(result, s.focus) ? s.focus : 0,
-          evidence: keep ? s.evidence : null,
+          // Evidence is kept only while its view is open (the controller reloads it then);
+          // a closed view must not come back showing an older result's band.
+          evidence: keep && s.evidenceOpen ? s.evidence : null,
         };
       });
     },

@@ -101,3 +101,17 @@ test('select clears the evidence and its error when the band or line changes, ke
   st.select({ band: 2, line: 1 });
   expect(st.get().evidence).toBeNull();
 });
+
+test('setResult drops the evidence when its view is closed, keeps it while open', () => {
+  const st = createOverlapStore();
+  st.setResult(result(5, 2, false), inputs, DEFAULT_OVERLAP_SETTINGS);
+  st.select({ band: 2, line: 0 });
+  st.setEvidence({ regime: 'statistical' } as never);
+  st.openEvidence(true);
+  st.setResult(result(5, 2, false), inputs, DEFAULT_OVERLAP_SETTINGS);
+  expect(st.get().evidence).not.toBeNull();
+  st.openEvidence(false);
+  st.setResult(result(5, 2, false), inputs, DEFAULT_OVERLAP_SETTINGS);   // recompute while closed
+  expect(st.get().selected).toEqual({ band: 2, line: 0 });
+  expect(st.get().evidence).toBeNull();                                  // reopening reloads it
+});

@@ -13,17 +13,53 @@ export function evidenceShown(e: OverlapEvidence): boolean {
   return e.regime !== 'empty' && e.regime !== 'noise';
 }
 
-/** What the correlation panel says: the half-width in Hz and bins, and the η it gives. */
+/**
+ * What the correlation panel says: the half-width in Hz and bins, and the η it
+ * gives. A part the core could not give (NaN) is left out, never printed as NaN.
+ */
 export function correlationCaption(e: OverlapEvidence, eta: number): string {
   const how = e.regime === 'under-resolved' ? 'raw' : 'table-corrected';
-  return `half-width ${fmtNum(e.wHz)} Hz = ${Math.round(e.hwBins)} bins → η ${fmtNum(eta)} (${how})`;
+  if (!Number.isFinite(e.wHz)) return 'no half-width found for this band';
+  const bins = Number.isFinite(e.hwBins) ? ` = ${Math.round(e.hwBins)} bins` : '';
+  const tail = Number.isFinite(eta) ? ` → η ${fmtNum(eta)} (${how})` : '';
+  return `half-width ${fmtNum(e.wHz)} Hz${bins}${tail}`;
 }
 
-/** What the calibration-curve panel says: r, and the m (or lower bound on m) it maps to. */
+/**
+ * What the calibration-curve panel says: r, and the m (or lower bound on m)
+ * it maps to. The core leaves m NaN for an under-resolved band and for a fit
+ * that says nothing; that case gets its own text.
+ */
 export function curveCaption(e: OverlapEvidence): string {
+  if (!Number.isFinite(e.m)) {
+    const why = e.regime === 'under-resolved' ? ' (under-resolved)' : '';
+    return `r ${fmtNum(e.stat)}: the variance gives no m${why}`;
+  }
   const head = `r ${fmtNum(e.stat)} → m`;
   if (e.lowerBound) return `${head} ≥ ${fmtNum(e.m)} (lower bound: r is on the flat part)`;
-  return `${head} ${fmtNum(e.m)} (${fmtNum(e.mLo)}–${fmtNum(e.mHi)})`;
+  const span = Number.isFinite(e.mLo) && !Number.isNaN(e.mHi)
+    ? ` (${fmtNum(e.mLo)}–${fmtNum(e.mHi)})` : '';
+  return `${head} ${fmtNum(e.m)}${span}`;
+}
+
+/** The spacings the calibration curves are drawn for, in the core's order (`_overlap_sim.SPACINGS`). */
+const SPACING_ORDER = ['wl', 'random', 'even'];
+const OTHER_DASH = ['6 3', '2 3'];
+
+/** One row of the curve panel's key. */
+export interface CurveKeyRow { name: string; used: boolean; dash: string }
+
+/**
+ * The key of the calibration-curve panel: all three spacings, the one the
+ * estimate used (the median's, solid) and the other two each with its own dash,
+ * in the same order as the faint curves (`others` keys, any order) so a row
+ * and its curve match. One row per spacing, so labels never overlap.
+ */
+export function curveKey(others: string[]): CurveKeyRow[] {
+  const usedName = SPACING_ORDER.find((n) => !others.includes(n)) ?? 'used';
+  const rows: CurveKeyRow[] = [{ name: usedName, used: true, dash: '' }];
+  others.forEach((n, i) => rows.push({ name: n, used: false, dash: OTHER_DASH[i % OTHER_DASH.length] }));
+  return rows;
 }
 
 /**

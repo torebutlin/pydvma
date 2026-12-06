@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  evidenceShown, correlationCaption, curveCaption, peaksCaption, stepBand, finiteExtent, padExtent,
+  evidenceShown, correlationCaption, curveCaption, curveKey, peaksCaption, stepBand, finiteExtent, padExtent,
 } from '../../src/lib/overlap/evidence';
 import type { OverlapEvidence, Regime } from '../../src/lib/overlap/types';
 import { makeLine, makeResult } from './helpers';
@@ -46,6 +46,34 @@ describe('captions', () => {
     const p = peaksCaption(ev({ peaks: [] }), 3.4, true);
     expect(p).toContain('per line');
     expect(p).not.toContain('0 peaks');
+  });
+});
+
+describe('captions with NaN', () => {
+  it('curve: no m from the variance', () => {
+    expect(curveCaption(ev({ m: NaN, mLo: NaN, mHi: NaN }))).toBe('r 0.82: the variance gives no m');
+    expect(curveCaption(ev({ m: NaN, mLo: NaN, mHi: NaN, regime: 'under-resolved' })))
+      .toBe('r 0.82: the variance gives no m (under-resolved)');
+  });
+  it('curve: a missing interval is left out', () => {
+    expect(curveCaption(ev({ mLo: NaN, mHi: NaN }))).toBe('r 0.82 → m 0.90');
+  });
+  it('correlation: never prints NaN', () => {
+    expect(correlationCaption(ev({ wHz: NaN }), 0.01)).toBe('no half-width found for this band');
+    expect(correlationCaption(ev({ hwBins: NaN }), 0.0098)).toBe('half-width 3.1 Hz → η 0.0098 (table-corrected)');
+    expect(correlationCaption(ev(), NaN)).toBe('half-width 3.1 Hz = 12 bins');
+  });
+});
+
+describe('curveKey', () => {
+  it('has one row per spacing, the used one first, each other with its own dash', () => {
+    const k = curveKey(['random', 'even']);
+    expect(k.map((r) => r.name)).toEqual(['wl', 'random', 'even']);
+    expect(k.map((r) => r.used)).toEqual([true, false, false]);
+    expect(new Set(k.slice(1).map((r) => r.dash)).size).toBe(2);
+  });
+  it('names the used spacing whichever two are the others', () => {
+    expect(curveKey(['wl', 'even'])[0].name).toBe('random');
   });
 });
 
