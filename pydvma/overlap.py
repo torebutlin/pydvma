@@ -988,10 +988,11 @@ def _fill_mass(line, unit, lines=None):
     A band with a density ``n`` but no mass says why in its reason:
     ``Re<Y>`` is not positive, or its mass interval is wider than
     ``MASS_MAX_SPREAD`` (``M_hi/M_lo`` above it, ``M_lo`` not positive, or
-    an open or unknown end while ``M`` is finite), when ``M``, ``M_lo`` and
-    ``M_hi`` are hidden (NaN). A 'transfer' line flagged ``kind_undecided``
-    says so in ``mass_reason``, with its fraction; ``lines``, the pooled
-    result's lines, gives the count of flagged lines instead.
+    an open or unknown end while ``M`` is finite; an unknown, NaN, end is
+    named as such), when ``M``, ``M_lo`` and ``M_hi`` are hidden (NaN). A
+    'transfer' line flagged ``kind_undecided`` says so in ``mass_reason``,
+    with its fraction; ``lines``, the pooled result's lines, gives the
+    count of flagged lines instead.
     """
     motion, scale = motion_per_newton(unit)
     if line.kind != 'point':
@@ -1026,8 +1027,11 @@ def _fill_mass(line, unit, lines=None):
             within = ((line.M_lo > 0) & np.isfinite(line.M_hi)
                       & (line.M_hi / line.M_lo <= MASS_MAX_SPREAD))
         for k in np.flatnonzero(had_mass & ~within):
-            note = (f'mass not shown: its interval {line.M_lo[k]:.2g}–{line.M_hi[k]:.2g} kg is '
-                    f'wider than ×{MASS_MAX_SPREAD:g}')
+            if np.isnan(line.M_lo[k]) or np.isnan(line.M_hi[k]):
+                note = 'mass not shown: its interval has an unknown end'
+            else:
+                note = (f'mass not shown: its interval {line.M_lo[k]:.2g}–{line.M_hi[k]:.2g} kg '
+                        f'is wider than ×{MASS_MAX_SPREAD:g}')
             line.reason[k] = f'{line.reason[k]}; {note}' if line.reason[k] else note
             line.M[k] = line.M_lo[k] = line.M_hi[k] = np.nan
         if not np.isfinite(line.M).any():
@@ -1445,9 +1449,11 @@ def estimate_overlap(tf_data, channel=0, *, measurement_type='acc', frf_kind='au
     (``M_hi/M_lo`` above it, or an end that is 0, infinite or unknown)
     has its mass hidden: ``M``, ``M_lo`` and ``M_hi`` are NaN and its
     reason says "mass not shown: its interval <lo>–<hi> kg is wider than
-    ×4"; when that leaves no band with a mass, ``mass_reason`` is "no
-    band's mass interval is within ×4". Since ``n``'s interval compounds
-    those of ``m`` and ``eta``, few 'statistical' bands at small R pass.
+    ×4", or "mass not shown: its interval has an unknown end" when an end
+    is NaN (as a NaN ``eta_lo`` or ``eta_hi`` leaves it); when that leaves
+    no band with a mass, ``mass_reason`` is "no band's mass interval is
+    within ×4". Since ``n``'s interval compounds those of ``m`` and
+    ``eta``, few 'statistical' bands at small R pass.
 
     Several lines are each estimated as above. With ``pooled`` they are also
     pooled into ``OverlapResult.pooled``, a ``LineResult`` labelled
@@ -1740,7 +1746,8 @@ def evidence(result: OverlapResult, band_index: int, line: int | str = 0) -> dic
     correlation arrays; every key is always present. A band rule 6 read as
     'noise' or 'empty' keeps its variance reading (``m``, ``m_lo``,
     ``m_hi``, ``stat``) without a curve, and ``lower_bound`` is then False
-    for a line (it is judged on the curve) even where ``m_hi`` is inf.
+    (it is judged on the curve), for a line and for the pooled result
+    alike, even where ``m_hi`` is inf.
 
     Returns a dict:
 
@@ -1814,8 +1821,9 @@ def evidence(result: OverlapResult, band_index: int, line: int | str = 0) -> dic
     others = {sp: _curves(tables, lr.kind, sp, result.bands, alpha, R)[1]
               for sp in SPACINGS if sp != spacing}
     m = float(lr.m_var[k])
-    if lr is result.pooled:
-        lower_bound = bool(np.isfinite(m) and result._inputs['pooled_lower_bound'][k])
+    if lr is result.pooled:       # judged on the curve, as for a line: none without a curve
+        lower_bound = bool(np.isfinite(m) and np.isfinite(R)
+                           and result._inputs['pooled_lower_bound'][k])
     else:
         lower_bound = bool(np.isfinite(m) and invert_m(
             lr.r[k], R, which='r', kind=lr.kind, spacing=spacing, bands=result.bands, alpha=alpha,

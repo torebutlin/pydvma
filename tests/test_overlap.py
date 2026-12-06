@@ -102,18 +102,24 @@ def test_motion_per_newton(unit, expect):                              # Review 
 
 def test_mass_from_calibrated_point_frf():
     # the estimate n/(4 Re<Y>) over the bands with a variance m ('statistical' or
-    # 'undecided'); M shows it only where its interval is within MASS_MAX_SPREAD
-    per_seed = []                                   # each seed's median mass over those bands
+    # 'undecided') reads the mass; where M is shown (any regime: only where its interval
+    # is within MASS_MAX_SPREAD), M, M_lo and M_hi are n, n_lo and n_hi over 4 Re<Y>
+    # (unit scale 1 for (m/s)/N)
+    per_seed, compared = [], 0                      # each seed's median mass over those bands
     for seed in range(1, 11):
         f, Y = ov.synthetic_frf(0.1, 0.01, (500, 8000), 0.5, mass=3.0,
                                 rng=np.random.default_rng(seed))
         line = ov.estimate_overlap(_tf(f, Y, units=['(m/s)/N']), measurement_type='vel').lines[0]
         ok = [i for i, g in enumerate(line.regime) if g in ('statistical', 'undecided')]
         assert ok
-        mass = line.n[ok] / (4 * line.Y_dir[ok].real)
-        shown = np.isfinite(line.M[ok])
-        np.testing.assert_allclose(line.M[ok][shown], mass[shown])
-        per_seed.append(np.median(mass))
+        per_seed.append(np.median(line.n[ok] / (4 * line.Y_dir[ok].real)))
+        shown = np.isfinite(line.M)
+        four_re = 4 * line.Y_dir[shown].real
+        np.testing.assert_allclose(line.M[shown], line.n[shown] / four_re)
+        np.testing.assert_allclose(line.M_lo[shown], line.n_lo[shown] / four_re)
+        np.testing.assert_allclose(line.M_hi[shown], line.n_hi[shown] / four_re)
+        compared += int(shown.sum())
+    assert compared > 0                             # a shown M was compared
     assert np.median(per_seed) == pytest.approx(3.0, rel=0.3)
 
 def test_mass_refused_with_reasons():
@@ -755,6 +761,10 @@ def test_top_of_the_tables_without_a_noise_reference_is_noise():         # R67
     pool = res.pooled
     assert pool.regime[0] == 'noise' and pool.reason[0] == f'2 of 3 lines are statistical; {TOP_REASON}'
     assert pool.m_var[0] == top and np.isnan(pool.m[0]) and np.isnan(pool.eta[0])
+    # no loss factor, so no curve: evidence's lower_bound is False for the 'noise' line
+    # and the pool alike, though the pool's median inversion read a lower bound
+    assert res._inputs['pooled_lower_bound'][0]
+    assert not ov.evidence(res, 0, 0)['lower_bound'] and not ov.evidence(res, 0, 'pooled')['lower_bound']
     for t in tfs:
         t.tf_coherence = np.full((t.freq_axis.size, 1), 0.95)
     pool = ov.estimate_overlap([(t, 0) for t in tfs], pooled=True, **kw).pooled
@@ -821,6 +831,19 @@ def test_mass_with_an_interval_wider_than_four_is_not_shown():            # R70
     assert line.reason[0].endswith(f'mass not shown: its interval 0–{hi:.2g} kg is wider than ×4')
     assert line.mass_reason == "no band's mass interval is within ×4"
     assert ov.MASS_MAX_SPREAD == 4.0
+
+def test_mass_with_an_unknown_end_says_so():
+    # a NaN eta_hi leaves n_lo NaN while n is finite: the mass is hidden and its
+    # reason names the unknown end rather than printing nan
+    f, Y = ov.synthetic_frf(0.1, 0.01, (500, 8000), 0.5, mass=3.0, rng=np.random.default_rng(1))
+    line = ov.estimate_overlap(_tf(f, Y, units=['(m/s)/N']), measurement_type='vel').lines[0]
+    k = int(np.flatnonzero(np.isfinite(line.M))[0])
+    before = line.reason[k]
+    line.n_lo[k] = np.nan
+    ov._fill_mass(line, '(m/s)/N')
+    assert np.isnan(line.M[k]) and np.isnan(line.M_lo[k]) and np.isnan(line.M_hi[k])
+    note = 'mass not shown: its interval has an unknown end'
+    assert line.reason[k] == (f'{before}; {note}' if before else note)
 
 def test_kind_between_point_and_transfer_is_flagged_undecided():          # R71
     import json
