@@ -890,6 +890,17 @@ open. The stage stays hidden (`?overlap=1`) until Tore has reviewed it.
 - **Saved figures carry no marker key** (`overlapFigure.ts`): the
   per-chart and stacked figures' legends list only the lines, not ● ○ × +.
   Add marker rows or say so in the docs; a presentation call for Tore.
+- **A visit to the Fit stage marks the overlap result stale with no
+  change.** `FitCard.svelte`'s `$effect(() => modal.setMt(mt))` writes the
+  same object on every mount, and svelte/store notifies subscribers for
+  any object value, so `connectOverlapController`'s modal subscription
+  (`webui/src/lib/overlap/controller.ts`) fires; the next Overlap open
+  recomputes once (usually an engine cache hit). Skip the write when `mt`
+  is unchanged, or compare the fit inputs before marking stale.
+- **Two weak wiring tests** in `webui/tests/overlap/controller.test.ts`:
+  'subscribing is not a change' passes without `quiet` (`calc()` resets
+  `stale` first), and the unsubscribe test passes if only `activeStage`
+  is unsubscribed. Make each fail without the behaviour it names.
 - **Unhide, after Tore's review:** take the stage out of `?overlap=1`
   (the tab in the stage bar), add the two docs pages to the `mkdocs.yml`
   nav and write a CHANGELOG entry (Task 12 of the plan).
