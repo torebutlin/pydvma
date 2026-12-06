@@ -231,6 +231,43 @@ test('loadEvidence uses the stored inputs and result settings, and only the late
   expect(store.get().evidenceBusy).toBe(false);
 });
 
+test('an evidence load that lands after the selection moved on is dropped, and busy clears', async () => {
+  // Show band 1, close the view before it lands, click band 3: band 1's load
+  // must not land under band 3 (the view would open it with no reload).
+  const { store, ctl, calcs, evs } = setup(1);
+  const p = ctl.calc(); calcs[0].d.resolve(result(5)); await p;
+  store.select({ band: 1, line: 0 });
+  store.openEvidence(true);
+  const e1 = ctl.loadEvidence();
+  store.openEvidence(false);
+  store.select({ band: 3, line: 0 });
+  evs[0].d.resolve(evidence(1)); await e1;
+  expect(store.get().evidence).toBeNull();
+  expect(store.get().evidenceBusy).toBe(false);
+
+  // A failure of a load that no longer matches is dropped too: no error under band 3.
+  const e2 = ctl.loadEvidence();
+  store.select({ band: 2, line: 0 });
+  evs[1].d.reject(new Error('band 3 failed')); await e2;
+  expect(store.get().evidenceError).toBe('');
+  expect(store.get().evidenceBusy).toBe(false);
+});
+
+test('an evidence load that lands after a new result is dropped, though the selection stayed', async () => {
+  // The view is closed and an older load is in flight when a recompute lands
+  // (same inputs object, changed settings): that load is the old result's.
+  const { store, ctl, calcs, evs } = setup(1);
+  const p1 = ctl.calc(); calcs[0].d.resolve(result(5)); await p1;
+  store.select({ band: 1, line: 0 });
+  const e1 = ctl.loadEvidence();
+  store.setSettings({ alpha: 5 });
+  const p2 = ctl.calc(); calcs[1].d.resolve(result(5)); await p2;
+  expect(store.get().selected).toEqual({ band: 1, line: 0 });
+  evs[0].d.resolve(evidence(1)); await e1;
+  expect(store.get().evidence).toBeNull();
+  expect(store.get().evidenceBusy).toBe(false);
+});
+
 test('loadEvidence failure sets evidenceError; no selection clears the evidence', async () => {
   const { store, ctl, calcs, evs } = setup(1);
   const p = ctl.calc(); calcs[0].d.resolve(result(5)); await p;

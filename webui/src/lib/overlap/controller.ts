@@ -105,31 +105,46 @@ export function createOverlapController(deps: {
    * result on screen was computed from (never the current settings), so the
    * payload matches the result and the engine's cache. An empty or noise
    * band still asks: the evidence carries the reason.
+   *
+   * Only the latest load lands, and only while it still matches what is on
+   * screen: a load whose band or line is no longer the selected one, or whose
+   * result has been replaced by a recompute, is dropped (with its error) and
+   * just clears the busy flag. The selection and the result change in the
+   * store without telling the controller (a click, a recompute with the view
+   * closed), so the sequence number alone cannot catch those.
    */
   async function loadEvidence(): Promise<void> {
-    const { selected, inputs, resultSettings } = store.get();
+    const { selected, inputs, resultSettings, result } = store.get();
     const seq = ++evidenceSeq;
     if (selected === null || inputs === null || resultSettings === null) {
       store.setEvidence(null);
       store.setEvidenceBusy(false);
       return;
     }
+    const { band, line } = selected;
+    /** Whether the store still shows what this load was asked for. */
+    const current = (): boolean => {
+      const now = store.get();
+      return now.result === result && now.inputs === inputs
+        && now.selected !== null && now.selected.band === band && now.selected.line === line;
+    };
     store.setEvidenceBusy(true);
     store.setEvidenceError('');
     let pending;
     try {
-      pending = actions.overlapEvidence(sendSettings(resultSettings, inputs), inputs, selected.band, selected.line);
+      pending = actions.overlapEvidence(sendSettings(resultSettings, inputs), inputs, band, line);
     } catch (e) {
       pending = Promise.reject(e);
     }
     try {
       const ev = await pending;
       if (seq !== evidenceSeq) return;
-      store.setEvidence(ev);
       store.setEvidenceBusy(false);
+      if (current()) store.setEvidence(ev);
     } catch (e) {
       if (seq !== evidenceSeq) return;
       store.setEvidenceBusy(false);
+      if (!current()) return;
       store.setEvidence(null);
       if (!isEngineStopped(e)) store.setEvidenceError(e instanceof Error ? e.message : String(e));
     }
