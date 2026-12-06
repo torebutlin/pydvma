@@ -1,5 +1,7 @@
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Download, type Page } from '@playwright/test';
+import { OVERLAP_CSV_COLUMNS } from '../src/lib/overlap/csv';
 
 /** Absolute path to a checked-in fixture under webui/tests/fixtures. */
 function fixturePath(name: string): string {
@@ -15,6 +17,27 @@ async function loadViaFallback(page: Page, path: string): Promise<void> {
 }
 
 const CHARTS = ['mobility', 'eta', 'm', 'spacing', 'mass'] as const;
+
+/** The file name stamp of an overlap save (`figureStamp`). */
+const STAMP = String.raw`\d{4}-\d\d-\d\d_\d{4}`;
+
+/**
+ * Click `testId` and return the download it fires (the fallback path:
+ * Playwright's Chromium has no File System Access API, so every save is an
+ * `<a download>`).
+ */
+async function saveVia(page: Page, testId: string): Promise<Download> {
+  const downloadPromise = page.waitForEvent('download');
+  await page.getByTestId(testId).click();
+  return downloadPromise;
+}
+
+/** The bytes of a completed download's saved file. */
+async function downloadBytes(download: Download): Promise<Buffer> {
+  const path = await download.path();
+  expect(path).toBeTruthy();
+  return readFileSync(path!);
+}
 
 function stageButtons(page: Page) {
   return page.getByRole('navigation', { name: 'stages' }).getByRole('button');
@@ -46,10 +69,41 @@ test.describe('@engine', () => {
     await expect(stage).toBeEnabled();
     await stage.click();
 
+    // Save Figure before a Calc says what to do; no save buttons yet.
+    await page.getByRole('button', { name: 'Save Figure' }).click();
+    await expect(page.getByText('Calc the overlap first')).toBeVisible();
+    await expect(page.getByTestId('overlap-save-csv')).toHaveCount(0);
+
     await page.getByTestId('overlap-calc').click();
     for (const id of CHARTS) {
       await expect(page.getByTestId(`overlap-chart-${id}`)).toBeVisible({ timeout: 200_000 });
     }
+
+    // The band table CSV: the comment line, then the column header.
+    const csv = await saveVia(page, 'overlap-save-csv');
+    expect(csv.suggestedFilename()).toMatch(new RegExp(`^overlap-bands_${STAMP}\\.csv$`));
+    const rows = (await downloadBytes(csv)).toString('utf8').split('\n');
+    expect(rows[0].startsWith('# pydvma overlap')).toBe(true);
+    expect(rows[1]).toBe(OVERLAP_CSV_COLUMNS.join(','));
+    expect(rows.length).toBeGreaterThan(3);
+
+    // One chart as a figure (PNG by default, 160 mm at 600 dpi: 3780 px wide).
+    for (const id of CHARTS) await expect(page.getByTestId(`overlap-save-${id}`)).toBeVisible();
+    const eta = await saveVia(page, 'overlap-save-eta');
+    expect(eta.suggestedFilename()).toMatch(new RegExp(`^overlap-eta_${STAMP}\\.png$`));
+    const etaPng = await downloadBytes(eta);
+    expect(etaPng.readUInt32BE(16)).toBe(3780);
+    expect(etaPng.length).toBeGreaterThan(10_000);
+
+    // The top bar's Save Figure on this stage: the charts stacked, 4:5.
+    page.once('dialog', (d) => { void d.accept('overlap-stack'); });
+    const stackDl = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Save Figure' }).click();
+    const stack = await stackDl;
+    expect(stack.suggestedFilename()).toBe('overlap-stack.png');
+    const stackPng = await downloadBytes(stack);
+    expect(stackPng.readUInt32BE(16)).toBe(3780);
+    expect(stackPng.readUInt32BE(20)).toBeGreaterThanOrEqual(Math.round(3780 * 5 / 4) - 2);
 
     const bands = page.getByTestId('overlap-band');
     await expect(bands.first()).toBeAttached();
@@ -76,6 +130,11 @@ test.describe('@engine', () => {
     await expect(page.getByTestId('overlap-evidence-peaks')).toContainText(/peaks/);
     await expect(readout).toBeInViewport();
 
+    // Each evidence panel saves as its own figure, named by panel and band.
+    const curve = await saveVia(page, 'overlap-save-evidence-curve');
+    expect(curve.suggestedFilename()).toMatch(new RegExp(`^overlap-evidence-curve-band\\d+_${STAMP}\\.png$`));
+    expect((await downloadBytes(curve)).length).toBeGreaterThan(10_000);
+
     // Step to the low end: an 'empty' band shows its reason in place of the panels.
     const prev = page.getByTestId('overlap-evidence-prev');
     const reason = page.getByTestId('overlap-evidence-reason');
@@ -87,6 +146,8 @@ test.describe('@engine', () => {
     await expect(reason).toBeVisible();
     await expect(reason).not.toHaveText('');
     await expect(page.getByTestId('overlap-evidence-correlation')).toHaveCount(0);
+    // A band without panels has nothing to save.
+    await expect(page.getByTestId('overlap-save-evidence-curve')).toHaveCount(0);
     await expect(prev).toBeEnabled();
     await expect(page.getByTestId('overlap-evidence-next')).toBeEnabled();
     await page.getByTestId('overlap-evidence-close').click();
@@ -95,6 +156,9 @@ test.describe('@engine', () => {
     // Kind -> transfer recomputes live; a transfer line has no mass.
     await page.getByTestId('overlap-kind').selectOption('transfer');
     await expect(page.getByTestId('overlap-chart-note-mass')).toContainText('not a point FRF', { timeout: 60_000 });
+    // A chart showing only a note has no save button.
+    await expect(page.getByTestId('overlap-save-mass')).toHaveCount(0);
+    await expect(page.getByTestId('overlap-save-eta')).toBeVisible();
   });
 
   test('timing: Calc wall time on OVERLAP_TIMING_FIXTURE', async ({ page }) => {

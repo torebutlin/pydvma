@@ -96,3 +96,47 @@ export function padExtent(r: [number, number], frac = 0.06): [number, number] {
   const p = span > 0 ? span * frac : 1;
   return [r[0] - p, r[1] + p];
 }
+
+/** The axes of the three evidence panels: x and y of each. */
+export interface EvidenceDomains {
+  corrX: [number, number]; corrY: [number, number];
+  mDom: [number, number]; rDom: [number, number];
+  fDom: [number, number]; dbDom: [number, number];
+}
+
+/**
+ * The axes the evidence panels draw on, on screen and in print. Correlation:
+ * the lags padded 3 % (else 0–1) by ρ and its fit with 0 and 1, padded 6 %
+ * (else −0.1–1.1). Calibration curve: the positive m grid's extent (log axis;
+ * else 0.1–10) by the curves and r, padded 6 % (else 0–1). Peaks: the band's
+ * frequencies (else 0–1) by |Y| in dB padded 10 % (else −1–1).
+ */
+export function evidenceDomains(e: OverlapEvidence): EvidenceDomains {
+  const lag = finiteExtent(e.lagsHz);
+  const rho = finiteExtent(e.rho, e.rhoFit, [0, 1]);
+  let mLo = Infinity, mHi = -Infinity, nPos = 0;
+  for (const v of e.curve.mGrid) {
+    if (v > 0 && Number.isFinite(v)) { nPos++; if (v < mLo) mLo = v; if (v > mHi) mHi = v; }
+  }
+  const r = finiteExtent(e.curve.med, e.curve.lo, e.curve.hi, [e.stat]);
+  const f = finiteExtent(e.f);
+  const db = finiteExtent(e.magDb);
+  return {
+    corrX: lag ? padExtent(lag, 0.03) : [0, 1],
+    corrY: rho ? padExtent(rho) : [-0.1, 1.1],
+    mDom: nPos >= 2 ? [mLo, mHi] : [0.1, 10],
+    rDom: r ? padExtent(r) : [0, 1],
+    fDom: f && f[1] > f[0] ? f : [0, 1],
+    dbDom: db ? padExtent(db, 0.1) : [-1, 1],
+  };
+}
+
+/** `y` at the sample of `x` nearest `v` (NaN for an empty `x`). */
+export function nearestY(x: ArrayLike<number>, y: ArrayLike<number>, v: number): number {
+  let best = NaN, bd = Infinity;
+  for (let i = 0; i < x.length; i++) {
+    const d = Math.abs(x[i] - v);
+    if (d < bd) { bd = d; best = y[i]; }
+  }
+  return best;
+}

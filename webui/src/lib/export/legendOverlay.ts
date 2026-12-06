@@ -36,8 +36,8 @@ import { DEFAULT_LINE_WIDTH } from '../plot/model';
 import { FONT_ASCENT, FONT_DESCENT, measureText } from './figureFont';
 import type { PrintLegend, PrintLegendEntry, PrintText, PtBox } from './printFigure';
 import {
-  CIRCLE_R_PT, CIRCLE_STROKE_PT, CROSS_STROKE_PT, DASH_PT, EDGE_PT, FONT_FAMILY_ATTR, MARK_HALF_PT, PRINT_TYPE,
-  escAttr, escText, opa, sty, u,
+  CIRCLE_R_PT, CIRCLE_STROKE_PT, CROSS_STROKE_PT, DASH_PT, DOT_R_PT, EDGE_PT, FONT_FAMILY_ATTR, MARK_HALF_PT,
+  PRINT_TYPE, dashUnits, escAttr, escText, opa, sty, u,
 } from './printSvg';
 
 /**
@@ -126,8 +126,9 @@ interface Columns { per: number; colW: number[]; w: number; h: number }
  * with a 0.5 pt `#c5cad3` border and 2 pt corners; labels `<text
  * data-role="axis" class="legend">` at 9 pt in `#1d2027`; a line swatch
  * (`line`, `dash`, `xline`) is a 1.6 em line stroked 1.6 pt (`dash` 2.4/1.8
- * pt), a × one path and a ○ a circle at the plot's marker sizes, centred on
- * the swatch, all in the entry's colour.
+ * pt, or the entry's own `dash` scaled as a data line's), a × or + one path
+ * and a ○ or ● a circle at the plot's marker sizes, centred on the swatch,
+ * all in the entry's colour.
  */
 export function layoutPrintLegend(a: LegendLayoutArgs): LegendLayout | null {
   const { legend, frame, canvas } = a;
@@ -293,7 +294,8 @@ function rowSvg(
   const stroke = escAttr(e.color);
   const parts: string[] = [];
   if (e.style === 'line' || e.style === 'dash' || e.style === 'xline') {
-    const dash = e.style === 'dash' ? ` stroke-dasharray="${sty(DASH_PT[0])} ${sty(DASH_PT[1])}"` : '';
+    const dash = e.style === 'dash'
+      ? ` stroke-dasharray="${e.dash ? dashUnits(e.dash) : `${sty(DASH_PT[0])} ${sty(DASH_PT[1])}`}"` : '';
     const weight = (e.width ?? DEFAULT_LINE_WIDTH) / DEFAULT_LINE_WIDTH;
     parts.push(`<line x1="${u(x0)}" y1="${u(cy)}" x2="${u(x0 + sw)}" y2="${u(cy)}" stroke="${stroke}" `
       + `stroke-width="${sty(SWATCH_STROKE_PT * weight)}"${dash}/>`);
@@ -307,6 +309,14 @@ function rowSvg(
   if (e.style === 'o') {
     parts.push(`<circle cx="${u(mx)}" cy="${u(cy)}" r="${sty(CIRCLE_R_PT)}" fill="none" stroke="${stroke}" `
       + `stroke-width="${sty(CIRCLE_STROKE_PT)}"/>`);
+  }
+  if (e.style === 'dot') {
+    parts.push(`<circle cx="${u(mx)}" cy="${u(cy)}" r="${sty(DOT_R_PT)}" fill="${stroke}" stroke="none"/>`);
+  }
+  if (e.style === '+') {
+    const h = MARK_HALF_PT;
+    parts.push(`<path d="M${u(mx - h)},${u(cy)}L${u(mx + h)},${u(cy)}M${u(mx)},${u(cy - h)}L${u(mx)},${u(cy + h)}" `
+      + `fill="none" stroke="${stroke}" stroke-width="${sty(CROSS_STROKE_PT)}"/>`);
   }
   const tx = x0 + sw + gap, base = cy + LABEL_MID_EM * em;
   parts.push(`<text data-role="axis" class="legend" font-family="${FONT_FAMILY_ATTR}" font-size="${sty(em)}" `

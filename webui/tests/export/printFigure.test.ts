@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { printFigureSvg, printTick, BODE_SPLIT, PANE_GAP_PT, FIGURE_ASPECTS, PRINT_TYPE, UNITS_PER_PT, type PrintFigure, type PtBox }
   from '../../src/lib/export/printFigure';
+import { STACK_ASPECT, type PrintPane, type PrintSpan } from '../../src/lib/export/printFigure';
 import { prepareSvg } from '../../src/lib/export/figure';
 import { FIGURE_FONT_STACK } from '../../src/lib/export/figureFont';
 import { PRINT_CHROME } from '../../src/lib/plot/chrome';
@@ -350,5 +351,144 @@ describe('printFigureSvg, legend', () => {
     expect(f.legendBox!.below).toBe(false);
     expect(f.legendBox!.y).toBeLessThan(fr.y + fr.h / 2);           // ne, the first empty corner
     expect(f.legendBox!.x).toBeGreaterThan(fr.x + fr.w / 2);
+  });
+});
+
+describe('printFigureSvg, stack', () => {
+  /** A log-frequency pane over 100 Hz–10 kHz with its own y label. */
+  const logPane = (yLabel: string) => ({ model: { ...linModel0to24k, xScale: 'log' as const, xRange: [100, 10000] as [number, number], yLabel } });
+  const five = () => ['|Y| (dB)', 'η', 'm', 'spacing 1/n (Hz)', 'M (kg)'].map(logPane);
+
+  it('five panes: equal heights, shared left and right edges, 4:5, x numbers only on the last', () => {
+    const f = printFigureSvg({ panes: five(), kind: 'stack', widthMm: 160 });
+    expect(STACK_ASPECT).toBe(4 / 5);
+    expect(f.frames).toHaveLength(5);
+    expect(f.grown).toBe(false);
+    expect(f.heightPt).toBeCloseTo(f.widthPt * 5 / 4, 6);
+    for (const fr of f.frames) {
+      expect(fr.h).toBeCloseTo(f.frames[0].h, 6);
+      expect(fr.x).toBeCloseTo(f.frames[0].x, 6);
+      expect(fr.w).toBeCloseTo(f.frames[0].w, 6);
+    }
+    for (let i = 1; i < 5; i++) expect(f.frames[i].y - (f.frames[i - 1].y + f.frames[i - 1].h)).toBeCloseTo(PANE_GAP_PT, 6);
+    const last = f.frames[4];
+    const xs = f.texts.filter((t) => t.role === 'tick' && t.box.x + t.box.w > last.x && t.box.x < last.x + last.w);
+    expect(xs.length).toBeGreaterThan(1);
+    for (const t of xs) expect(t.box.y).toBeGreaterThan(last.y + last.h);
+    expect(f.texts.filter((t) => t.text === 'Frequency (Hz)' || t.text === 'Frequency (kHz)')).toHaveLength(1);
+    // Every pane keeps its y label and its gridlines.
+    for (const lab of ['|Y| (dB)', 'η', 'm', 'spacing 1/n (Hz)', 'M (kg)']) expect(f.texts.some((t) => t.text === lab)).toBe(true);
+    for (let i = 0; i < 5; i++) expect(f.svg).toContain(`id="pf-clip-${i}"`);
+    inside(f);
+  });
+  it('takes 2 to 6 panes and throws on any other count', () => {
+    expect(() => printFigureSvg({ panes: [logPane('a')], kind: 'stack', widthMm: 160 }))
+      .toThrowError(/^printFigureSvg: kind 'stack' takes 2 to 6 panes, got 1$/);
+    expect(() => printFigureSvg({ panes: [...five(), logPane('f'), logPane('g')], kind: 'stack', widthMm: 160 }))
+      .toThrowError(/^printFigureSvg: kind 'stack' takes 2 to 6 panes, got 7$/);
+    expect(printFigureSvg({ panes: five().slice(0, 2), kind: 'stack', widthMm: 160 }).frames).toHaveLength(2);
+    expect(printFigureSvg({ panes: [...five(), logPane('f')], kind: 'stack', widthMm: 160 }).frames).toHaveLength(6);
+  });
+  it('a narrow stack grows per pane share and stays on its canvas', () => {
+    const f = printFigureSvg({ panes: five(), kind: 'stack', widthMm: 90 });
+    expect(f.grown).toBe(true); expect(f.grownFor.labels).toBe(true);
+    for (const fr of f.frames) expect(fr.h).toBeCloseTo(f.frames[0].h, 6);
+    inside(f);
+  });
+});
+
+describe('printFigureSvg, spans', () => {
+  /** A log x axis over 10–1000 Hz with one line, and `spans`. */
+  const spanned = (spans: PrintSpan[]): PrintPane => ({
+    model: { ...tfModel({ y2Range: undefined, y2Label: undefined }), xScale: 'log', xRange: [10, 1000] },
+    spans,
+  });
+  const grey = (x0: number, x1: number, hatch = false): PrintSpan => ({ x0, x1, color: '#8a94a6', opacity: 0.12, hatch });
+  const rects = (svg: string) => [...svg.matchAll(
+    /<rect data-role="span" x="([\d.]+)" y="([\d.]+)" width="([\d.]+)" height="([\d.]+)" fill="([^"]*)" fill-opacity="([\d.]+)"\/>/g)]
+    .map((m) => ({ x: +m[1], y: +m[2], w: +m[3], h: +m[4], fill: m[5], op: +m[6] }));
+
+  it('draws each span over the frame height at its log-mapped x, inside the frame', () => {
+    const f = printFigureSvg({ panes: [spanned([grey(20, 50), grey(100, 400)])], kind: 'default', widthMm: 160 });
+    const fr = f.frames[0];
+    const r = rects(f.svg);
+    expect(r).toHaveLength(2);
+    const px = (v: number) => (fr.x + fr.w * Math.log10(v / 10) / 2) * 4;   // two decades
+    for (const [i, [a, b]] of [[20, 50], [100, 400]].entries()) {
+      expect(r[i].x).toBeCloseTo(px(a), 0);
+      expect(r[i].x + r[i].w).toBeCloseTo(px(b), 0);
+      expect(r[i].y).toBeCloseTo(fr.y * 4, 0); expect(r[i].h).toBeCloseTo(fr.h * 4, 0);
+      expect(r[i].x).toBeGreaterThanOrEqual(fr.x * 4 - 0.05);
+      expect(r[i].x + r[i].w).toBeLessThanOrEqual((fr.x + fr.w) * 4 + 0.05);
+      expect(r[i]).toMatchObject({ fill: '#8a94a6', op: 0.12 });
+    }
+  });
+  it('clips a span to the frame and leaves out one wholly outside it', () => {
+    const f = printFigureSvg({ panes: [spanned([grey(2, 20), grey(500, 5000), grey(2000, 5000), grey(0, 15)])], kind: 'default', widthMm: 160 });
+    const fr = f.frames[0];
+    const r = rects(f.svg);
+    expect(r).toHaveLength(3);
+    expect(r[0].x).toBeCloseTo(fr.x * 4, 0);
+    expect(r[1].x + r[1].w).toBeCloseTo((fr.x + fr.w) * 4, 0);
+    expect(r[2].x).toBeCloseTo(fr.x * 4, 0);   // an end at 0 on a log axis is the left edge
+  });
+  it('is drawn before the gridlines and the data', () => {
+    const f = printFigureSvg({ panes: [spanned([grey(20, 50)])], kind: 'default', widthMm: 160 });
+    expect(f.svg.indexOf('data-role="span"')).toBeGreaterThan(-1);
+    expect(f.svg.indexOf('data-role="span"')).toBeLessThan(f.svg.indexOf('class="grid'));
+    expect(f.svg.indexOf('data-role="span"')).toBeLessThan(f.svg.indexOf('stroke="#dc2626"'));
+  });
+  it('a hatched span fills at half its opacity and strokes diagonal lines over it', () => {
+    const f = printFigureSvg({ panes: [spanned([{ x0: 20, x1: 200, color: '#8a94a6', opacity: 0.25, hatch: true }])], kind: 'default', widthMm: 160 });
+    const [r] = rects(f.svg);
+    expect(r.op).toBe(0.125);
+    const hatch = /<path class="hatch" d="([^"]*)" fill="none" stroke="#8a94a6" stroke-width="4\.8" stroke-opacity="0\.5"\/>/.exec(f.svg);
+    expect(hatch).not.toBeNull();
+    // Every hatch segment lies inside the span's rect.
+    for (const m of hatch![1].matchAll(/[ML](-?[\d.]+),(-?[\d.]+)/g)) {
+      expect(+m[1]).toBeGreaterThanOrEqual(r.x - 0.1); expect(+m[1]).toBeLessThanOrEqual(r.x + r.w + 0.1);
+      expect(+m[2]).toBeGreaterThanOrEqual(r.y - 0.1); expect(+m[2]).toBeLessThanOrEqual(r.y + r.h + 0.1);
+    }
+  });
+  it('a pane without spans draws none', () => {
+    expect(printFigureSvg({ panes: [{ model: tfModel() }], kind: 'default', widthMm: 160 }).svg).not.toContain('data-role="span"');
+  });
+});
+
+describe('printFigureSvg, dot and + markers, own dashes', () => {
+  const marked = (marker: 'dot' | '+'): PlotModel => ({
+    ...tfModel({ y2Range: undefined, y2Label: undefined }),
+    lines: [{ x: [100, 200, 300], y: [-10, -20, -30], color: '#123456', opacity: 0.3, width: 1, dashed: false,
+      yAxis: 'left', marker, markerOnly: true }],
+  });
+  it("'dot' draws a filled circle of radius 2.2 pt per point", () => {
+    const f = printFigureSvg({ panes: [{ model: marked('dot') }], kind: 'default', widthMm: 160 });
+    expect(f.svg.match(/<circle cx="[\d.]+" cy="[\d.]+" r="8\.8" fill="#123456" stroke="none" opacity="0\.3"\/>/g)).toHaveLength(3);
+  });
+  it("'+' draws two 0.7 pt strokes of half-size 2.2 pt per point", () => {
+    const f = printFigureSvg({ panes: [{ model: marked('+') }], kind: 'default', widthMm: 160 });
+    const p = /<path d="([^"]*)" fill="none" stroke="#123456" stroke-width="2\.8" opacity="0\.3"\/>/.exec(f.svg);
+    expect(p).not.toBeNull();
+    const segs = [...p![1].matchAll(/M(-?[\d.]+),(-?[\d.]+)L(-?[\d.]+),(-?[\d.]+)/g)].map((m) => m.slice(1).map(Number));
+    expect(segs).toHaveLength(6);
+    for (let i = 0; i < 6; i += 2) {
+      const [h, v] = [segs[i], segs[i + 1]];
+      expect(h[1]).toBe(h[3]); expect(h[2] - h[0]).toBeCloseTo(17.6, 0);   // horizontal, 2 × 2.2 pt
+      expect(v[0]).toBe(v[2]); expect(v[3] - v[1]).toBeCloseTo(17.6, 0);   // vertical
+    }
+  });
+  it("a line's own dash prints at 0.6 pt per px; the legend's 'dot', '+' and dash swatches", () => {
+    const m = tfModel({ y2Range: undefined, y2Label: undefined });
+    m.lines = [{ ...m.lines[0], dashed: true, dash: '6 3' }];
+    const f = printFigureSvg({ panes: [{ model: m }], kind: 'default', widthMm: 160, legend: { placement: { kind: 'position', x: 0.98, y: 0.02 }, entries: [
+      { label: 'a', color: '#111111', style: 'dot', faded: false },
+      { label: 'b', color: '#222222', style: '+', faded: false },
+      { label: 'c', color: '#333333', style: 'dash', dash: '2 3', faded: false },
+    ] } });
+    expect(f.svg).toMatch(/<path d="[^"]*" fill="none" stroke="#dc2626"[^>]*stroke-dasharray="14\.4 7\.2"/);
+    const legend = f.svg.slice(f.svg.indexOf('<g class="legend">'));
+    expect(legend).toMatch(/<circle [^>]*r="8\.8" fill="#111111" stroke="none"\/>/);
+    expect(legend).toMatch(/<path d="M[^"]*" fill="none" stroke="#222222" stroke-width="2\.8"\/>/);
+    expect(legend).toMatch(/<line [^>]*stroke="#333333"[^>]*stroke-dasharray="4\.8 7\.2"\/>/);
   });
 });

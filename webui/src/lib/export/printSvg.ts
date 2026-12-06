@@ -30,14 +30,18 @@ export const UNITS_PER_PT = 4;
 export const EDGE_PT = 3;
 /** Dash and gap of a dashed data line or legend swatch, pt (the screen's `4 3` px × 0.6). */
 export const DASH_PT = [2.4, 1.8] as const;
-/** Marker half-size, pt: a × spans twice this each way. */
+/** Points per on-screen px of a dash pattern (`DASH_PT` is the screen's `4 3` px at this scale). */
+export const DASH_PT_PER_PX = 0.6;
+/** Marker half-size, pt: a × or a + spans twice this each way. */
 export const MARK_HALF_PT = 2.2;
-/** Stroke width of a × marker, pt. */
+/** Stroke width of a × or + marker, pt. */
 export const CROSS_STROKE_PT = 0.7;
 /** Radius of a ○ marker, pt. */
 export const CIRCLE_R_PT = 2.6;
 /** Stroke width of a ○ marker, pt. */
 export const CIRCLE_STROKE_PT = 0.9;
+/** Radius of a ● (filled) marker, pt. */
+export const DOT_R_PT = 2.2;
 
 /** A geometry value (position, size, path coordinate) already in units: one decimal. */
 export function geo(units: number): string {
@@ -53,6 +57,17 @@ export function u(pt: number): string { return geo(pt * UNITS_PER_PT); }
 export function sty(pt: number): string { return String(+(pt * UNITS_PER_PT).toFixed(1)); }
 /** An opacity, to three decimals. */
 export function opa(v: number): string { return String(+v.toFixed(3)); }
+
+/**
+ * A `stroke-dasharray` value for print: an on-screen px dash pattern (`'6 3'`,
+ * spaces or commas between the numbers) scaled by `DASH_PT_PER_PX` to pt and
+ * written as style numbers in units (`'6 3'` → `'14.4 7.2'`). Numbers that do
+ * not parse are dropped.
+ */
+export function dashUnits(dashPx: string): string {
+  return dashPx.trim().split(/[\s,]+/).map(Number).filter((v) => Number.isFinite(v) && v >= 0)
+    .map((v) => sty(v * DASH_PT_PER_PX)).join(' ');
+}
 
 /** Escape SVG text content (`&`, `<`, `>`). */
 export function escText(s: string): string { return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }

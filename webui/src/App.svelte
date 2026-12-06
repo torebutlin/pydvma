@@ -66,6 +66,7 @@
     figureTargets, type FigureFormat,
   } from './lib/export/figureSave';
   import { printFigureSvg, type PrintFigure } from './lib/export/printFigure';
+  import { overlapStackFigure } from './lib/export/overlapFigure';
   import { viewFigureInput } from './lib/export/viewFigure';
   import { sniffFormat } from './lib/files/sniff';
   import { fallbackDir, pickWorkDir, restoreWorkDir, serverDir, type WorkDir } from './lib/files/workdir';
@@ -1100,11 +1101,21 @@
    * for a name and the card uses its field; then the browser folder, or a
    * download. The top bar used to only switch to the Export stage, which
    * read as "nothing happens" (lab report, 2026-10-26).
+   *
+   * On the Overlap stage (`?overlap=1`) the figure is the overlap charts
+   * stacked over one frequency axis (`overlapStackFigure`), read as the
+   * stage shows them (η mode, focus line); with no result yet it says so.
    */
   const saveFigure = async (base: string | null): Promise<void> => {
-    // The Live stage shows the scope, not a plot; without data no plot is
-    // mounted either.
-    if (!hasData || get(activeStage) === 'live') {
+    const ovState = get(activeStage) === 'overlap' && overlap ? overlap.get() : null;
+    if (ovState) {
+      if (!ovState.result || !ovState.inputs) {
+        toasts.push('Calc the overlap first', { level: 'info' });
+        return;
+      }
+    } else if (!hasData || get(activeStage) === 'live') {
+      // The Live stage shows the scope, not a plot; without data no plot is
+      // mounted either.
       toasts.push('No plot to export yet — load data and pick a view first.', { level: 'info' });
       return;
     }
@@ -1117,14 +1128,16 @@
     // Lay the figure out NOW: the plot can change while a dialog is open.
     let fig: PrintFigure;
     try {
-      fig = printFigureSvg(viewFigureInput({
-        view, bode, nyquist, model, phaseModel, sonoAxisModel, sonoImage: sonoFigureImage(),
-        legend: get(currentSlice).legend,
-        // `legendOverride` is the store WRAPPER the Legend component takes
-        // (TF out/in, CSD pair, or the rows without the fit sets).
-        entries: get(legendOverride ?? legendRows),
-        fitSetIds, widthMm: opts.widthMm,
-      }));
+      fig = printFigureSvg(ovState?.result && ovState.inputs
+        ? overlapStackFigure(ovState.result, ovState.inputs, ovState.etaMode, ovState.focus, opts.widthMm)
+        : viewFigureInput({
+          view, bode, nyquist, model, phaseModel, sonoAxisModel, sonoImage: sonoFigureImage(),
+          legend: get(currentSlice).legend,
+          // `legendOverride` is the store WRAPPER the Legend component takes
+          // (TF out/in, CSD pair, or the rows without the fit sets).
+          entries: get(legendOverride ?? legendRows),
+          fitSetIds, widthMm: opts.widthMm,
+        }));
     } catch (e) {
       toasts.push(`Figure export failed: ${e instanceof Error ? e.message : e}`, { level: 'error' });
       return;

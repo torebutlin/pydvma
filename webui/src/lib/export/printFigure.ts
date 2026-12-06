@@ -25,8 +25,8 @@ import { scaleLinear, scaleLog } from '../plot/scales';
 import { FONT_ASCENT, FONT_DESCENT, measureText } from './figureFont';
 import { layoutPrintLegend } from './legendOverlay';
 import {
-  CIRCLE_R_PT, CIRCLE_STROKE_PT, CROSS_STROKE_PT, DASH_PT, EDGE_PT, FONT_FAMILY_ATTR, MARK_HALF_PT, PRINT_TYPE,
-  UNITS_PER_PT, escAttr, escText, geo, opa, sty, u,
+  CIRCLE_R_PT, CIRCLE_STROKE_PT, CROSS_STROKE_PT, DASH_PT, DASH_PT_PER_PX, DOT_R_PT, EDGE_PT, FONT_FAMILY_ATTR,
+  MARK_HALF_PT, PRINT_TYPE, UNITS_PER_PT, dashUnits, escAttr, escText, geo, opa, sty, u,
 } from './printSvg';
 
 // The print type sizes and units per pt live in the shared leaf `printSvg.ts`
@@ -34,35 +34,53 @@ import {
 export { PRINT_TYPE, UNITS_PER_PT };
 
 /**
- * What a figure shows, which picks its aspect (`FIGURE_ASPECTS`): `'bode'`
- * is magnitude over phase, `'nyquist'` a square Real/Imag plot, and
- * `'default'` everything else (time, spectra, TF views, the sonogram).
+ * What a figure shows, which picks its aspect: `'bode'` is magnitude over
+ * phase, `'nyquist'` a square Real/Imag plot, `'stack'` 2 to 6 panes stacked
+ * over one x axis (the overlap tool's charts), and `'default'` everything else
+ * (time, spectra, TF views, the sonogram).
  */
-export type FigureKind = 'default' | 'bode' | 'nyquist';
+export type FigureKind = 'default' | 'bode' | 'nyquist' | 'stack';
 
 /**
- * Width : height of the whole figure, by kind: default 16:9, Bode 4:3,
- * Nyquist 1:1. A figure is laid out taller than this only when a rotated
- * axis label would not fit its plot (`PrintFigure.grown`).
+ * Width : height of the whole figure for the one- and two-pane kinds: default
+ * 16:9, Bode 4:3, Nyquist 1:1 (a `'stack'` takes `STACK_ASPECT`). A figure is
+ * laid out taller than this only when a rotated axis label would not fit its
+ * plot (`PrintFigure.grown`).
  */
-export const FIGURE_ASPECTS: Readonly<Record<FigureKind, number>> = Object.freeze({
+export const FIGURE_ASPECTS: Readonly<Record<Exclude<FigureKind, 'stack'>, number>> = Object.freeze({
   default: 16 / 9,
   bode: 4 / 3,
   nyquist: 1,
 });
 
-/**
- * One axes of a figure: the `PlotModel` the screen renders for it, and an
- * optional raster (a PNG data URL, e.g. the sonogram's heat image) drawn to
- * fill its data rect in place of the gridlines.
- */
-export interface PrintPane { model: PlotModel; image?: string }
+/** Width : height of a `'stack'` figure: 4:5, taller than wide. */
+export const STACK_ASPECT = 4 / 5;
+
+/** The fewest and the most panes a `'stack'` figure takes. */
+export const STACK_PANES = [2, 6] as const;
 
 /**
- * A legend row's swatch: a line, a dashed line, a × marker, a ○ marker, or a
- * line with a × on it.
+ * A shaded x interval of a pane: `x0`–`x1` in x data units (through the
+ * pane's x mapping, log aware), filled over the frame's full height in
+ * `color` at `opacity`; `hatch` fills it at half that opacity and strokes
+ * diagonal lines over it at twice that opacity (at most 1).
  */
-export type LegendStyle = 'line' | 'dash' | 'x' | 'o' | 'xline';
+export interface PrintSpan { x0: number; x1: number; color: string; opacity: number; hatch: boolean }
+
+/**
+ * One axes of a figure: the `PlotModel` the screen renders for it, an
+ * optional raster (a PNG data URL, e.g. the sonogram's heat image) drawn to
+ * fill its data rect in place of the gridlines, and optional shaded x
+ * intervals (`spans`, e.g. the overlap tool's band regimes) drawn under the
+ * gridlines.
+ */
+export interface PrintPane { model: PlotModel; image?: string; spans?: PrintSpan[] }
+
+/**
+ * A legend row's swatch: a line, a dashed line, a × marker, a ○ marker, a
+ * line with a × on it, a ● marker, or a + marker.
+ */
+export type LegendStyle = 'line' | 'dash' | 'x' | 'o' | 'xline' | 'dot' | '+';
 
 /** One legend row: its label, colour and swatch; `faded` rows print lighter. */
 export interface PrintLegendEntry {
@@ -70,6 +88,9 @@ export interface PrintLegendEntry {
   /** The line's on-screen width, px, when not the normal 1.5 (a weight picked
    *  in the tray's ⋯ pop-up); its line swatch scales in proportion. */
   width?: number;
+  /** A `'dash'` swatch's pattern in on-screen px (`'6 3'`), as `PlotLine.dash`;
+   *  absent, the default dash. */
+  dash?: string;
 }
 
 /**
@@ -323,8 +344,8 @@ function near(a: PtBox, b: PtBox, gap: number): boolean {
 
 /**
  * Draw one pane in its frame (pt) from `built`, the `buildPlot` of that same
- * frame (the one its margins were measured from; never rebuilt here): image
- * or gridlines (minor first, then labelled), the clipped data lines and
+ * frame (the one its margins were measured from; never rebuilt here): its
+ * spans, image or gridlines (minor first, then labelled), the clipped data lines and
  * markers, the frame, the tick numbers and the axis labels. `k` numbers its
  * clip path; `widthPt` is the canvas width, which the y2 label hangs from and
  * the x label is kept inside. With `xLabels` false (every stacked pane but
@@ -346,6 +367,7 @@ function layoutPane(pane: PrintPane, built: BuiltPlot, k: number, frame: PtBox, 
   const ax = (px: number) => geo(ox * UNITS_PER_PT + px);
   const ay = (px: number) => geo(oy * UNITS_PER_PT + px);
 
+  if (pane.spans?.length) parts.push(spansSvg(pane.spans, model, built, frame));
   if (pane.image) {
     const href = escAttr(pane.image);
     parts.push(`<image x="${u(ox)}" y="${u(oy)}" width="${u(fw)}" height="${u(fh)}" preserveAspectRatio="none" `
@@ -375,7 +397,8 @@ function layoutPane(pane: PrintPane, built: BuiltPlot, k: number, frame: PtBox, 
   built.paths.forEach((p, i) => {
     const line = model.lines[i];
     if (p.d && !line.markerOnly) {
-      const dash = p.dashed ? ` stroke-dasharray="${sty(DASH_PT[0])} ${sty(DASH_PT[1])}"` : '';
+      const dash = p.dashed
+        ? ` stroke-dasharray="${line.dash ? dashUnits(line.dash) : `${sty(DASH_PT[0])} ${sty(DASH_PT[1])}`}"` : '';
       parts.push(`<path d="${p.d}" fill="none" stroke="${escAttr(p.color)}" `
         + `stroke-width="${sty(p.width * LINE_PT_PER_PX)}" opacity="${opa(p.opacity)}"${dash} stroke-linejoin="round"/>`);
       for (const m of p.d.matchAll(PATH_VERTEX)) plotted.push([Number(m[1]), Number(m[2])]);
@@ -421,6 +444,25 @@ function layoutPane(pane: PrintPane, built: BuiltPlot, k: number, frame: PtBox, 
   return { svg: parts.join(''), texts, points, underPt };
 }
 
+/**
+ * How a figure's data height is shared among its `n` panes, top to bottom:
+ * `'bode'` takes two panes (`BODE_SPLIT`), `'stack'` 2 to 6 (`STACK_PANES`)
+ * in equal shares, every other kind one. Throws on any other count.
+ */
+function paneShares(kind: FigureKind, n: number): readonly number[] {
+  if (kind === 'stack') {
+    if (n < STACK_PANES[0] || n > STACK_PANES[1]) {
+      throw new Error(`printFigureSvg: kind 'stack' takes ${STACK_PANES[0]} to ${STACK_PANES[1]} panes, got ${n}`);
+    }
+    return Array.from({ length: n }, () => 1 / n);
+  }
+  const want = kind === 'bode' ? 2 : 1;
+  if (n !== want) {
+    throw new Error(`printFigureSvg: kind '${kind}' takes ${want === 1 ? 'one pane' : 'two panes'}, got ${n}`);
+  }
+  return want === 2 ? BODE_SPLIT : [1];
+}
+
 /** One `M`/`L` vertex of a built path: its x and y in units. */
 const PATH_VERTEX = /[ML](-?[\d.]+(?:e[+-]?\d+)?),(-?[\d.]+(?:e[+-]?\d+)?)/g;
 
@@ -451,8 +493,9 @@ function markerPoints(line: PlotLine, model: PlotModel, built: BuiltPlot, wU: nu
 }
 
 /**
- * A line's markers at `pts` (units relative to the data rect): a ○ per point,
- * or one path of ×s, in the line's colour and opacity; '' with no points.
+ * A line's markers at `pts` (units relative to the data rect): a ○ or a ●
+ * per point, or one path of ×s or +s, in the line's colour and opacity; ''
+ * with no points.
  */
 function markersSvg(line: PlotLine, pts: ReadonlyArray<readonly [number, number]>): string {
   if (pts.length === 0) return '';
@@ -461,17 +504,77 @@ function markersSvg(line: PlotLine, pts: ReadonlyArray<readonly [number, number]
     return pts.map(([X, Y]) => `<circle cx="${geo(X)}" cy="${geo(Y)}" r="${sty(CIRCLE_R_PT)}" fill="none" `
       + `stroke="${stroke}" stroke-width="${sty(CIRCLE_STROKE_PT)}" opacity="${op}"/>`).join('');
   }
+  if (line.marker === 'dot') {
+    return pts.map(([X, Y]) => `<circle cx="${geo(X)}" cy="${geo(Y)}" r="${sty(DOT_R_PT)}" fill="${stroke}" `
+      + `stroke="none" opacity="${op}"/>`).join('');
+  }
   const h = MARK_HALF_PT * UNITS_PER_PT;
-  const d = pts.map(([X, Y]) => `M${geo(X - h)},${geo(Y - h)}L${geo(X + h)},${geo(Y + h)}`
-    + `M${geo(X - h)},${geo(Y + h)}L${geo(X + h)},${geo(Y - h)}`).join('');
+  const d = line.marker === '+'
+    ? pts.map(([X, Y]) => `M${geo(X - h)},${geo(Y)}L${geo(X + h)},${geo(Y)}M${geo(X)},${geo(Y - h)}L${geo(X)},${geo(Y + h)}`).join('')
+    : pts.map(([X, Y]) => `M${geo(X - h)},${geo(Y - h)}L${geo(X + h)},${geo(Y + h)}`
+      + `M${geo(X - h)},${geo(Y + h)}L${geo(X + h)},${geo(Y - h)}`).join('');
   return `<path d="${d}" fill="none" stroke="${stroke}" stroke-width="${sty(CROSS_STROKE_PT)}" opacity="${op}"/>`;
+}
+
+/** Pitch (perpendicular) and stroke of a hatched span's diagonal lines, pt: the screen's 6 px and 2 px pattern at `DASH_PT_PER_PX`. */
+const HATCH_PITCH_PT = 6 * DASH_PT_PER_PX;
+const HATCH_STROKE_PT = 2 * DASH_PT_PER_PX;
+
+/**
+ * A pane's shaded x intervals (`PrintPane.spans`), in absolute units: each a
+ * `data-role="span"` rect over the frame's full height, its x ends mapped
+ * through the pane's built x domain (log where the axis is log, never on a
+ * square Nyquist model; an end at or below 0 on a log axis is the frame's
+ * left edge) and clipped to the frame; a span with nothing inside the frame is
+ * left out. A hatched span is filled at half its opacity, then crossed by
+ * `/` lines `HATCH_PITCH_PT` apart (anchored to the canvas, so neighbouring
+ * spans continue one pattern) stroked at twice its opacity, at most 1.
+ */
+function spansSvg(spans: readonly PrintSpan[], model: PlotModel, built: BuiltPlot, frame: PtBox): string {
+  const wU = frame.w * UNITS_PER_PT, hU = frame.h * UNITS_PER_PT;
+  const xd = built.xDomain;
+  const logX = model.xScale === 'log' && !model.squareAspect;
+  const sx = (logX ? scaleLog : scaleLinear)(xd[0], xd[1], 0, wU);
+  const at = (v: number): number => {
+    const p = logX && v <= 0 ? -Infinity : sx(v);
+    return Number.isNaN(p) ? NaN : Math.min(wU, Math.max(0, p));
+  };
+  const X0 = frame.x * UNITS_PER_PT, Y0 = frame.y * UNITS_PER_PT;
+  const parts: string[] = [];
+  for (const s of spans) {
+    const a0 = at(s.x0), b0 = at(s.x1);
+    if (!Number.isFinite(a0) || !Number.isFinite(b0)) continue;
+    const a = Math.min(a0, b0), w = Math.abs(b0 - a0);
+    if (!(w > 0)) continue;
+    const fill = escAttr(s.color);
+    parts.push(`<rect data-role="span" x="${geo(X0 + a)}" y="${geo(Y0)}" width="${geo(w)}" height="${geo(hU)}" `
+      + `fill="${fill}" fill-opacity="${opa(s.hatch ? s.opacity / 2 : s.opacity)}"/>`);
+    if (s.hatch) parts.push(hatchSvg(X0 + a, Y0, w, hU, fill, Math.min(1, 2 * s.opacity)));
+  }
+  return parts.join('');
+}
+
+/**
+ * `/` hatch lines over the rect at (`x`, `y`) of size `w` × `h` (units): the
+ * lines x + y = C for every multiple C of the pitch × √2 that crosses it, each
+ * cut to the rect, as one path; '' when none crosses it.
+ */
+function hatchSvg(x: number, y: number, w: number, h: number, stroke: string, opacity: number): string {
+  const step = HATCH_PITCH_PT * UNITS_PER_PT * Math.SQRT2;
+  let d = '';
+  for (let C = Math.ceil((x + y) / step) * step; C <= x + w + y + h; C += step) {
+    const xa = Math.max(x, C - (y + h)), xb = Math.min(x + w, C - y);
+    if (xb > xa) d += `M${geo(xa)},${geo(C - xa)}L${geo(xb)},${geo(C - xb)}`;
+  }
+  return d ? `<path class="hatch" d="${d}" fill="none" stroke="${stroke}" stroke-width="${sty(HATCH_STROKE_PT)}" `
+    + `stroke-opacity="${opa(opacity)}"/>` : '';
 }
 
 /**
  * Lay a figure out for print and return its SVG and layout.
  *
  * The figure is `widthMm` wide (pt = mm / 25.4 × 72) and `FIGURE_ASPECTS[kind]`
- * shaped. Margins come from the measured text: on the left the y label line,
+ * shaped (`STACK_ASPECT`, 4:5, for a `'stack'`). Margins come from the measured text: on the left the y label line,
  * the widest y tick number and their gaps (0.35 × 10 pt, 0.4 × 9 pt) from a
  * 3 pt canvas edge; on the right the same for a right axis, else 6.5 pt; at
  * least enough that the end x tick numbers stay 1 pt inside the canvas; 5.4 pt
@@ -509,16 +612,22 @@ function markersSvg(line: PlotLine, pts: ReadonlyArray<readonly [number, number]
  * labelled gridlines 0.4 pt `#dfe2e7`, and the unlabelled ones a finer grid
  * level adds 0.3 pt `#eceef1` (`PRINT_CHROME.gridMinor`), drawn first; no
  * gridlines under an image; text `#1d2027` in `FIGURE_FONT_STACK`; no tick
- * marks. Markers (`PlotLine.marker`) are 2.2 pt half-size: × stroked 0.7 pt,
- * ○ radius 2.6 pt stroked 0.9 pt.
+ * marks. A line's own dash (`PlotLine.dash`, on-screen px) prints at 0.6 pt
+ * per px, as the default does. Markers (`PlotLine.marker`) are 2.2 pt
+ * half-size: × and + stroked 0.7 pt, ○ radius 2.6 pt stroked 0.9 pt, ● a
+ * filled circle of radius 2.2 pt. A pane's `spans` are drawn first, under its
+ * gridlines (see `PrintSpan`): `data-role="span"` rects over the frame's full
+ * height, clipped to it, a hatched one crossed by 1.2 pt lines 3.6 pt apart.
  *
- * Lays out one pane (`'default'`, `'nyquist'`) or, for `'bode'`, two stacked
- * panes (magnitude, then phase) and throws on any other count. The Bode panes
- * share one set of margins, so their frames share left and right edges; the
- * data height (after `PANE_GAP_PT` of gap) splits by `BODE_SPLIT`; the grow
- * rule is per pane (label need ÷ share); only the last pane prints x numbers
- * and the x label, the others keep their gridlines. Data lines are stroked
- * with round joins.
+ * Lays out one pane (`'default'`, `'nyquist'`), or for `'bode'` two stacked
+ * panes (magnitude, then phase), or for `'stack'` 2 to 6, and throws on any
+ * other count (`printFigureSvg: kind 'stack' takes 2 to 6 panes, got <n>`).
+ * Stacked panes share one set of margins, so their frames share left and
+ * right edges; the data height (after `PANE_GAP_PT` of gap between each two)
+ * splits by `BODE_SPLIT` for Bode and equally for a stack; the grow rule is
+ * per pane (label need ÷ share); only the last pane prints x numbers and the
+ * x label, the others keep their gridlines. Data lines are stroked with round
+ * joins.
  *
  * A `legend` is laid out by `layoutPrintLegend` (`legendOverlay.ts`) in the
  * first pane's frame (Bode: the magnitude pane), at its placement, `'best'`
@@ -529,13 +638,9 @@ function markersSvg(line: PlotLine, pts: ReadonlyArray<readonly [number, number]
  * over the panes.
  */
 export function printFigureSvg(input: PrintFigureInput): PrintFigure {
-  const want = input.kind === 'bode' ? 2 : 1;
-  if (input.panes.length !== want) {
-    throw new Error(`printFigureSvg: kind '${input.kind}' takes ${want === 1 ? 'one pane' : 'two panes'}, got ${input.panes.length}`);
-  }
-  const shares: readonly number[] = want === 2 ? BODE_SPLIT : [1];
+  const shares = paneShares(input.kind, input.panes.length);
   const W = input.widthMm * PT_PER_MM;
-  const H0 = W / FIGURE_ASPECTS[input.kind];
+  const H0 = W / (input.kind === 'stack' ? STACK_ASPECT : FIGURE_ASPECTS[input.kind]);
   const gaps = PANE_GAP_PT * (shares.length - 1);
 
   // The data height is what is left after the margins and the gaps, shared by

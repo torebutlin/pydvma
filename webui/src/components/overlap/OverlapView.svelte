@@ -20,6 +20,16 @@
    * while the charts shrink and scroll. Before any result the region says what
    * Calc does. The charts fill the region's width and share its height,
    * scrolling when it is short.
+   *
+   * Saves (with `onsavefile`): each chart that draws axes has a save button
+   * in its header (`overlap-save-<chartId>`) and each evidence panel one
+   * (`overlap-save-evidence-<panel>`); they write print figures
+   * (`lib/export/overlapFigure.ts`) as the damping panel's charts do, one file
+   * per format ticked in the Export stage (`figureOptions`), named
+   * `overlap-<chartId>_<stamp>` and `overlap-evidence-<panel>-band<k>_<stamp>`.
+   * The view's header holds `overlap-save-csv`, the band table
+   * (`overlapCsv`) as `overlap-bands_<stamp>.csv`. The header's Save Figure
+   * saves the stacked charts (App's `saveFigure`).
    */
   import type { OverlapStore } from '../../lib/stores/overlap';
   import type { createOverlapController } from '../../lib/overlap/controller';
@@ -27,7 +37,15 @@
     bandSpans, chartSeries, chartXDomain, CHART_IDS, type ChartId, type EtaMode,
   } from '../../lib/overlap/charts';
   import { fmtHz, REGIME_FILL, REGIME_NAMES, readoutLine } from '../../lib/overlap/format';
-  import { stepBand } from '../../lib/overlap/evidence';
+  import { stepBand, type EvidencePanel } from '../../lib/overlap/evidence';
+  import { overlapCsv } from '../../lib/overlap/csv';
+  import { figureBytes } from '../../lib/export/figure';
+  import {
+    figureFormats, figureNotes, figureOptions, figureSaveError, type FigureFormat,
+  } from '../../lib/export/figureSave';
+  import { printFigureSvg, type PrintFigureInput } from '../../lib/export/printFigure';
+  import { figureStamp, overlapChartFigure, overlapEvidenceFigure } from '../../lib/export/overlapFigure';
+  import { get } from 'svelte/store';
   import type { OverlapResult, Regime } from '../../lib/overlap/types';
   import OverlapChart from './OverlapChart.svelte';
   import OverlapEvidence from './OverlapEvidence.svelte';
@@ -151,7 +169,90 @@
 
   const evExpected = $derived(selBand !== null && result && readLineData
     ? readLineData.n[selBand] * (result.fHi[selBand] - result.fLo[selBand]) : NaN);
+
+  // ---- saves: the damping panel's flow (DampingPanel.saveChart) ----
+  let saving = $state(false);
+
+  /**
+   * Lay out `build(widthMm)` with the Export stage's choices and deliver one
+   * file per ticked format as `<stem>_<stamp>.<format>`; `what` names the save
+   * in an error. The figure is built before the first await, so a change on
+   * screen while a file is written cannot change it.
+   */
+  async function saveFigureFiles(stem: string, what: string,
+    build: (widthMm: number) => PrintFigureInput | null): Promise<void> {
+    if (saving || !onsavefile) return;
+    const opts = get(figureOptions);
+    const formats = figureFormats(opts);
+    if (formats.length === 0) {
+      notify?.('Pick at least one figure format (PNG or PDF) in the Export stage.', 'info');
+      return;
+    }
+    saving = true;
+    const saved: string[] = [];
+    const written: FigureFormat[] = [];
+    let failing: FigureFormat | null = null;
+    try {
+      const input = build(opts.widthMm);
+      if (!input) { notify?.('Nothing to save in this chart yet.', 'info'); return; }
+      const fig = printFigureSvg(input);
+      const stampNow = figureStamp(new Date());
+      for (const format of formats) {
+        failing = format;
+        const name = `${stem}_${stampNow}.${format}`;
+        const where = await onsavefile(name, await figureBytes(fig, format, opts.bg));
+        if (where === null) break;   // the user cancelled the save: skip the rest
+        saved.push(where ?? name);
+        written.push(format);
+      }
+      if (saved.length) {
+        const notes = figureNotes(fig, written);
+        notify?.(`Saved ${saved.join(' and ')}${notes.grown ? `, ${notes.grown}` : ''}`, 'success');
+        if (notes.glyphs) notify?.(notes.glyphs, 'info');
+      }
+    } catch (e) {
+      // A PDF failing after its PNG was written still says the PNG was saved.
+      notify?.(figureSaveError(what, saved, failing, e), 'error');
+    } finally {
+      saving = false;
+    }
+  }
+
+  function saveChart(id: ChartId): void {
+    const r = result, inp = inputs, mode = ov.etaMode, focus = ov.focus;
+    if (!r || !inp) return;
+    void saveFigureFiles(`overlap-${id}`, 'Chart save', (w) => overlapChartFigure(id, r, inp, mode, focus, w));
+  }
+
+  function saveEvidence(panel: EvidencePanel): void {
+    const e = ov.evidence, k = selBand;
+    if (!e || k === null || !readLineData) return;
+    const eta = readLineData.eta[k], expected = evExpected, pooled = readLine === 'pooled';
+    void saveFigureFiles(`overlap-evidence-${panel}-band${k}`, 'Evidence save',
+      (w) => overlapEvidenceFigure(panel, e, eta, expected, w, pooled));
+  }
+
+  async function saveCsv(): Promise<void> {
+    if (!result || saving || !onsavefile) return;
+    saving = true;
+    try {
+      const name = `overlap-bands_${figureStamp(new Date())}.csv`;
+      const where = await onsavefile(name, new TextEncoder().encode(overlapCsv(result)));
+      if (where !== null) notify?.(`Saved ${where ?? name}`, 'success');
+    } catch (e) {
+      notify?.(`CSV save failed: ${e instanceof Error ? e.message : e}`, 'error');
+    } finally {
+      saving = false;
+    }
+  }
 </script>
+
+{#snippet saveIcon()}
+  <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor"
+    stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M8 2v8M4.8 7l3.2 3.2L11.2 7M2.8 13h10.4" />
+  </svg>
+{/snippet}
 
 <div class="ov-view" data-testid="overlap-view">
   {#if !result || !inputs}
@@ -160,6 +261,12 @@
       <p class="es-sub" data-testid="overlap-empty">Calc to estimate η, m and the mode spacing band by band</p>
     </div>
   {:else}
+    {#if onsavefile}
+      <div class="ov-bar">
+        <button class="ov-csv" data-testid="overlap-save-csv" title="Save the band table as CSV"
+          disabled={saving} onclick={saveCsv}>{@render saveIcon()} band table CSV</button>
+      </div>
+    {/if}
     <div class="ov-charts">
       {#each series as c (c.id)}
         <section class="ov-card" class:noted={!!c.s.note} aria-label={TITLES[c.id]}>
@@ -169,6 +276,11 @@
             {#if c.id === 'eta'}
               <Segmented options={ETA_OPTIONS} value={ov.etaMode} ariaLabel="Loss factor reading"
                 testid="overlap-eta-mode" onchange={(v) => overlap.setEtaMode(v)} />
+            {/if}
+            {#if onsavefile && !c.s.note}
+              <button class="ov-save" data-testid="overlap-save-{c.id}" title="Save this chart as a figure"
+                aria-label="Save the {TITLES[c.id]} chart as a figure" disabled={saving}
+                onclick={() => saveChart(c.id)}>{@render saveIcon()}</button>
             {/if}
           </header>
           <div class="ov-plot">
@@ -198,7 +310,8 @@
         eta={readLineData ? readLineData.eta[selBand] : NaN} expected={evExpected}
         pooled={readLine === 'pooled'} atFirst={selBand === 0} atLast={selBand === result.fc.length - 1}
         onprev={() => stepEvidence(-1)} onnext={() => stepEvidence(1)}
-        onclose={() => overlap.openEvidence(false)} />
+        onclose={() => overlap.openEvidence(false)}
+        onsave={onsavefile ? saveEvidence : undefined} {saving} />
     {/if}
 
     <div class="ov-readout" data-testid="overlap-readout">
@@ -250,6 +363,43 @@
   }
   .es-title { margin: 0; font-weight: 600; color: var(--text); }
   .es-sub { margin: 0; font-size: 13px; }
+  .ov-bar {
+    flex: none;
+    display: flex;
+    justify-content: flex-end;
+    padding: 4px 10px 0;
+  }
+  .ov-csv {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 22px;
+    padding: 0 8px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: var(--control-bg);
+    color: var(--text);
+    font: 500 11px var(--font-body, system-ui, sans-serif);
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .ov-csv:hover:not(:disabled) { border-color: var(--border-strong); background: var(--hover-bg); }
+  .ov-csv:disabled { opacity: 0.5; cursor: default; }
+  .ov-save {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+    padding: 0;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    background: none;
+    color: var(--muted);
+    cursor: pointer;
+  }
+  .ov-save:hover:not(:disabled) { border-color: var(--border); background: var(--hover-bg); color: var(--text); }
+  .ov-save:disabled { opacity: 0.4; cursor: default; }
   .ov-charts {
     flex: 1;
     min-height: 0;

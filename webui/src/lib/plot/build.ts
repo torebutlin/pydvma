@@ -47,16 +47,24 @@ export interface PlotLine {
   /** `'bands'`: a derived octave-band step overlay, not measured data. */
   role?: 'bands';
   /**
-   * Draw a marker at every point: `'x'` a cross, `'o'` a circle, in the
-   * line's colour. Only the print renderer (`lib/export/printFigure.ts`)
-   * reads it; `buildPlot` and the on-screen plot ignore it.
+   * Draw a marker at every point, in the line's colour: `'x'` a cross, `'o'`
+   * an open circle, `'dot'` a filled circle, `'+'` a plus. Only the print
+   * renderer (`lib/export/printFigure.ts`) reads it; `buildPlot` and the
+   * on-screen plot ignore it.
    */
-  marker?: 'x' | 'o';
+  marker?: 'x' | 'o' | 'dot' | '+';
   /**
    * Draw only the markers, no line. Only the print renderer reads it;
    * `buildPlot` and the on-screen plot ignore it.
    */
   markerOnly?: boolean;
+  /**
+   * The dash pattern of a `dashed` line in on-screen px (`'6 3'`), for a
+   * line that must be told apart from other dashed lines; absent, the
+   * default `4 3`. Only the print renderer reads it (scaled to pt as the
+   * default is); `buildPlot` and the on-screen plot ignore it.
+   */
+  dash?: string;
 }
 
 /**

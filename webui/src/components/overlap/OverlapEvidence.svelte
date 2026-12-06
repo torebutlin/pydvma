@@ -17,16 +17,22 @@
    * A band that is 'empty' or 'noise' has no panels: its reason is shown
    * instead (`overlap-evidence-reason`). ‹ › move to the neighbouring band
    * and × closes the view; all three are always there.
+   *
+   * With `onsave`, each panel's caption line ends in a save button
+   * (`overlap-save-evidence-<panel>`) that saves the panel as a print figure
+   * (`overlapEvidenceFigure`, drawn on the same axes, `evidenceDomains`); a
+   * band without panels has none.
    */
   import EvidencePlot from './EvidencePlot.svelte';
   import type { OverlapEvidence } from '../../lib/overlap/types';
   import {
-    correlationCaption, curveCaption, curveKey, evidenceShown, finiteExtent, padExtent, peaksCaption,
+    correlationCaption, curveCaption, curveKey, evidenceDomains, evidenceShown, nearestY, peaksCaption,
+    type EvidencePanel,
   } from '../../lib/overlap/evidence';
 
   let {
     evidence, busy, error, title, eta, expected, pooled = false, atFirst = false, atLast = false,
-    onprev, onnext, onclose,
+    onprev, onnext, onclose, onsave = undefined, saving = false,
   }: {
     evidence: OverlapEvidence | null;
     busy: boolean;
@@ -44,6 +50,10 @@
     onprev: () => void;
     onnext: () => void;
     onclose: () => void;
+    /** Save a panel as a figure (no save buttons without it). */
+    onsave?: (panel: EvidencePanel) => void;
+    /** A save is under way: the save buttons wait. */
+    saving?: boolean;
   } = $props();
 
   const INK = 'var(--indigo, #4f46e5)';
@@ -71,46 +81,30 @@
     }
     return top.length < 2 ? '' : `M${top.join('L')}L${bottom.reverse().join('L')}Z`;
   }
-  /** `y` at the sample of `x` nearest `v`. */
-  function nearestY(x: ArrayLike<number>, y: ArrayLike<number>, v: number): number {
-    let best = NaN, bd = Infinity;
-    for (let i = 0; i < x.length; i++) {
-      const d = Math.abs(x[i] - v);
-      if (d < bd) { bd = d; best = y[i]; }
-    }
-    return best;
-  }
-
   const ev = $derived(evidence);
   const shown = $derived(ev !== null && evidenceShown(ev));
 
-  const corrX = $derived.by((): [number, number] => {
-    const e = ev ? finiteExtent(ev.lagsHz) : null;
-    return e ? padExtent(e, 0.03) : [0, 1];
-  });
-  const corrY = $derived.by((): [number, number] => {
-    const e = ev ? finiteExtent(ev.rho, ev.rhoFit, [0, 1]) : null;
-    return e ? padExtent(e) : [-0.1, 1.1];
-  });
-  const mDom = $derived.by((): [number, number] => {
-    const g = ev ? ev.curve.mGrid : new Float64Array(0);
-    const pos = Array.from(g).filter((v) => v > 0 && Number.isFinite(v));
-    return pos.length >= 2 ? [Math.min(...pos), Math.max(...pos)] : [0.1, 10];
-  });
-  const rDom = $derived.by((): [number, number] => {
-    if (!ev) return [0, 1];
-    const e = finiteExtent(ev.curve.med, ev.curve.lo, ev.curve.hi, [ev.stat]);
-    return e ? padExtent(e) : [0, 1];
-  });
-  const fDom = $derived.by((): [number, number] => {
-    const e = ev ? finiteExtent(ev.f) : null;
-    return e && e[1] > e[0] ? e : [0, 1];
-  });
-  const dbDom = $derived.by((): [number, number] => {
-    const e = ev ? finiteExtent(ev.magDb) : null;
-    return e ? padExtent(e, 0.1) : [-1, 1];
-  });
+  // The same axes the saved figures use (`overlapEvidenceFigure`).
+  const dom = $derived(ev ? evidenceDomains(ev) : null);
+  const corrX = $derived<[number, number]>(dom?.corrX ?? [0, 1]);
+  const corrY = $derived<[number, number]>(dom?.corrY ?? [-0.1, 1.1]);
+  const mDom = $derived<[number, number]>(dom?.mDom ?? [0.1, 10]);
+  const rDom = $derived<[number, number]>(dom?.rDom ?? [0, 1]);
+  const fDom = $derived<[number, number]>(dom?.fDom ?? [0, 1]);
+  const dbDom = $derived<[number, number]>(dom?.dbDom ?? [-1, 1]);
 </script>
+
+{#snippet saveBtn(panel: EvidencePanel, name: string)}
+  {#if onsave}
+    <button class="ev-save" data-testid="overlap-save-evidence-{panel}" title="Save this panel as a figure"
+      aria-label="Save the {name} panel as a figure" disabled={saving} onclick={() => onsave?.(panel)}>
+      <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor"
+        stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M8 2v8M4.8 7l3.2 3.2L11.2 7M2.8 13h10.4" />
+      </svg>
+    </button>
+  {/if}
+{/snippet}
 
 <div class="ev" data-testid="overlap-evidence">
   <header class="ev-head">
@@ -152,7 +146,10 @@
             {/snippet}
           </EvidencePlot>
         </div>
-        <p class="ev-cap">{correlationCaption(ev, eta)}</p>
+        <div class="ev-capline">
+          <p class="ev-cap">{correlationCaption(ev, eta)}</p>
+          {@render saveBtn('correlation', 'Correlation')}
+        </div>
       </section>
 
       <section class="ev-panel" data-testid="overlap-evidence-curve" aria-label="Calibration curve">
@@ -189,7 +186,10 @@
             {/snippet}
           </EvidencePlot>
         </div>
-        <p class="ev-cap">{curveCaption(ev)}</p>
+        <div class="ev-capline">
+          <p class="ev-cap">{curveCaption(ev)}</p>
+          {@render saveBtn('curve', 'Calibration curve')}
+        </div>
       </section>
 
       <section class="ev-panel" data-testid="overlap-evidence-peaks" aria-label="Peaks">
@@ -214,7 +214,10 @@
             {/snippet}
           </EvidencePlot>
         </div>
-        <p class="ev-cap">{peaksCaption(ev, expected, pooled)}</p>
+        <div class="ev-capline">
+          <p class="ev-cap">{peaksCaption(ev, expected, pooled)}</p>
+          {@render saveBtn('peaks', 'Peaks')}
+        </div>
       </section>
     </div>
   {/if}
@@ -251,6 +254,24 @@
   .ev-panels { display: flex; flex-wrap: wrap; gap: 8px; }
   .ev-panel { flex: 1 1 200px; min-width: 200px; display: flex; flex-direction: column; }
   .ev-plotbox { height: 150px; }
-  .ev-cap { margin: 2px 4px 0; font-size: 11px; color: var(--muted); }
+  .ev-capline { display: flex; align-items: flex-start; gap: 4px; }
+  .ev-cap { flex: 1; min-width: 0; margin: 2px 4px 0; font-size: 11px; color: var(--muted); }
+  .ev-save {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+    margin-top: 1px;
+    padding: 0;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    background: none;
+    color: var(--muted);
+    cursor: pointer;
+  }
+  .ev-save:hover:not(:disabled) { border-color: var(--border); background: var(--hover-bg); color: var(--text); }
+  .ev-save:disabled { opacity: 0.4; cursor: default; }
   .olab { font: 10px var(--font-body, system-ui, sans-serif); fill: var(--muted, #66708a); }
 </style>
