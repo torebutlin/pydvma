@@ -17,7 +17,7 @@ import { dataExtent, DB_FLOOR, type PlotLine, type PlotModel } from './build';
 import type { TfPlotType } from '../stores/viewstate';
 import { bandLevels, P_REF, weightingDb, type BandKind, type Weighting } from '../analysis/acoustics';
 import { tfColumn } from './tfChannels';
-import { splitTfUnit, tfCalLine, wrapUnit, type TfCal } from '../model/calibration';
+import { composeTfUnit, splitTfUnit, tfCalLine, wrapUnit, type TfCal } from '../model/calibration';
 
 /** The flat `{shape, data, complex}` dict every worker array crosses as. */
 export interface MarshalledArray {
@@ -402,6 +402,19 @@ function tfLineUnits(
       : { num: null, den: null };
   }
   return { num: meaningfulUnit(set?.units?.[ch], volts), den: meaningfulUnit(set?.units?.[chIn], volts) };
+}
+
+/**
+ * One TF line's displayed unit as one string, e.g. `(m/s²)/N`
+ * (`composeTfUnit`), resolved as `tfLineUnits` resolves it: the TF
+ * calibration line's numerator and denominator when one applies, else the
+ * output and input channels' units (an orphan TF's own stored ratio). `null`
+ * unless both halves are meaningful, as the TF axis keeps its plain `|H|`
+ * then. Without the x(iω) display power, like the modal fit.
+ */
+export function tfLineUnit(set: SetArrays | undefined, ch: number, chIn: number | null): string | null {
+  const { num, den } = tfLineUnits(set, ch, chIn);
+  return num && den ? composeTfUnit(num, den) : null;
 }
 
 /**

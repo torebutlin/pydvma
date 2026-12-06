@@ -53,7 +53,7 @@ import type { LineWeight, Selection, SetRecord, TriState } from '../stores/selec
 import { isLineWeight } from '../stores/selection';
 import type { AnalysisSettings, AnalysisTarget } from '../stores/analysisSettings';
 import { autoVoicesForW0, defaults, type FreqSettings, type PerSetSettings } from '../stores/analysisSettings';
-import { decodeArray, migrateFreqMode, type DecodedArray, type MarshalledArray, type SetArrays } from '../plot/model';
+import { decodeArray, migrateFreqMode, tfLineUnit, type DecodedArray, type MarshalledArray, type SetArrays } from '../plot/model';
 import type { ViewId } from '../stores/viewstate';
 import { PHASE_DEV_WARN_DEG } from '../stores/modal';
 import type { ModalStore, ModalState, ReconArrays, ReconMode } from '../stores/modal';
@@ -71,7 +71,12 @@ import {
 } from '../stores/carriedCal';
 import type { ChoosableKind, ChoosableSet } from '../export/data';
 import { calibrationController } from '../stores/calibrationController';
-import { tfColumn, tfLineLabel } from '../plot/tfChannels';
+import { tfColumn, tfLineLabel, tfTransformEntries } from '../plot/tfChannels';
+import {
+  fitColumnFor, isUniformAxis, oneFrameTf, overlapPayload,
+  type OverlapInputs, type OverlapLineInput, type OverlapSettings,
+} from '../overlap/payload';
+import { decodeEvidence, decodeOverlapResult, type OverlapEvidence, type OverlapResult } from '../overlap/types';
 import { tfLineName } from './bestMatchRefs';
 import { fromNFrames, fromNFft } from './resolution';
 
@@ -4136,6 +4141,109 @@ export function createActions(engine: EngineStore, selection: Selection, setting
     return s.chans.map((ch) => tfLineFactor(s.ws.setId, ch, s.chIn));
   }
 
+  /** Column `ch` of a row-major `(n, nCh)` sample array as a fresh Float64Array, times `g`. */
+  function timeColumn(data: ArrayLike<number>, nCh: number, ch: number, g = 1): Float64Array {
+    const n = Math.floor(data.length / nCh);
+    const out = new Float64Array(n);
+    for (let r = 0; r < n; r++) out[r] = data[r * nCh + ch] * g;
+    return out;
+  }
+
+  /**
+   * The overlap tool's lines: every visible TF line (legend state on or
+   * fade) of the working sets, in tray order, as the TF view shows it — its
+   * legend label (`set · out/in`) and colour, the column calibrated with the
+   * factor the plot uses (`tfLineFactor`, as the modal fit sends it), its
+   * displayed unit (`plot/model.ts` `tfLineUnit`), and its coherence.
+   *
+   * A line on a non-uniform frequency axis (a BLA estimate keeps only its
+   * excited bins) is not sent; it goes to `leftOut` as
+   * `<label> (needs a uniform frequency axis)`.
+   *
+   * The time record goes with a line only when its set has time data, a
+   * measured input channel, and a one-frame TF (`oneFrameTf`): the force is
+   * the input channel, the response the line's channel times the line's
+   * factor, so the noise floor the engine takes from it is in the TF's units.
+   *
+   * `fitColumn` is the line's column of the modal model when there is one
+   * with modes (`fitColumnFor`); `fallbackType` is the model's measurement
+   * type, the Fit card's.
+   */
+  function overlapInputs(): OverlapInputs {
+    const cur = modal?.get();
+    const targets = cur && cur.matrix && cur.modes.length > 0 ? cur.targets : [];
+    const d = get(derived);
+    const entries = tfTransformEntries(
+      get(selection.legendEntries), (id) => d[id]?.tf?.chIn, get(selection.channelLabel));
+    const lines: OverlapLineInput[] = [];
+    const leftOut: string[] = [];
+    for (const ws of working) {
+      const spec = tfSpecOf(ws, true);
+      if (!spec) continue;
+      const { slice, chIn } = spec;
+      const uniform = isUniformAxis(slice.axis);
+      const total = slice.data.shape[1];
+      const timed = chIn !== null && hasTimeData(ws.time) && oneFrameTf(tfSettings(ws.setId));
+      const samples = timed ? ws.time.arrays.time_data.data as ArrayLike<number> : null;
+      const nCh = timed ? itemChannels(ws.time) : 0;
+      const force = samples && chIn !== null && chIn < nCh ? timeColumn(samples, nCh, chIn) : null;
+      const freq = Float64Array.from(slice.axis);   // one copy, shared by the set's lines
+      for (let k = 0; k < spec.cols.length; k++) {
+        const col = spec.cols[k];
+        const ch = spec.chans[k];
+        const entry = entries.find((e) => e.setId === ws.setId && e.ch === ch);
+        if (!entry) continue;                 // no legend entry: not visible
+        if (!uniform) {
+          leftOut.push(`${entry.label} (needs a uniform frequency axis)`);
+          continue;
+        }
+        const g = tfLineFactor(ws.setId, ch, chIn);
+        let coherence: Float64Array | null = null;
+        if (slice.coherence) {
+          coherence = new Float64Array(slice.axis.length);
+          for (let r = 0; r < coherence.length; r++) coherence[r] = slice.coherence.re[r * total + col];
+        }
+        lines.push({
+          setId: ws.setId, ch, label: entry.label, color: entry.color,
+          freq,
+          tf: interleaveTf(slice, [col], [g]),
+          coherence,
+          unit: tfLineUnit(d[ws.setId], ch, chIn),
+          time: force && samples && ch < nCh
+            ? { fs: ws.fs, force, response: timeColumn(samples, nCh, ch, g) }
+            : null,
+          fitColumn: targets.length ? fitColumnFor(targets, ws.setId, ch) : null,
+        });
+      }
+    }
+    return { lines, leftOut, fallbackType: cur?.mt ?? 'acc' };
+  }
+
+  /**
+   * The overlap estimate of `inputs` (`calc_overlap`), decoded. Boots the
+   * engine first; the modal model goes with the lines it fits. Errors
+   * propagate to the caller (the overlap controller reports them).
+   */
+  async function calcOverlap(s: OverlapSettings, inputs: OverlapInputs): Promise<OverlapResult> {
+    await engine.boot();
+    const payload = overlapPayload(inputs.lines, s, inputs.fallbackType, modal?.get().matrix ?? null);
+    return decodeOverlapResult(await engine.enqueue('calc_overlap', payload));
+  }
+
+  /**
+   * The arrays behind one band's estimate for one line (or the pooled one):
+   * `calc_overlap_evidence` with the payload `calcOverlap` sends plus `band`
+   * and `line`, so the engine answers from its cache when the request is the
+   * one it just computed. Boots the engine first; errors propagate.
+   */
+  async function overlapEvidence(
+    s: OverlapSettings, inputs: OverlapInputs, band: number, line: number | 'pooled',
+  ): Promise<OverlapEvidence> {
+    await engine.boot();
+    const payload = overlapPayload(inputs.lines, s, inputs.fallbackType, modal?.get().matrix ?? null);
+    return decodeEvidence(await engine.enqueue('calc_overlap_evidence', { ...payload, band, line }));
+  }
+
   /** Actions that change the mode set (get a one-level undo snapshot). */
   type FitAction = 'fit' | 'reject' | 'recon' | 'refine' | 'delete_one';
   const DESTRUCTIVE: ReadonlySet<FitAction> = new Set(['reject', 'delete_one', 'refine']);
@@ -4621,6 +4729,8 @@ export function createActions(engine: EngineStore, selection: Selection, setting
     calcFft, calcPsd, calcTf, calcSono, lastSonoChannel, measureReferenceTone, cleanImpulse, setImpulseClean, cleanedSets,
     hasComputed, resampleTime, resampleSets, undoResample,
     calcFit, fitLineSummary, calcDamping, calcDampingBands, setCsdPair,
+    /** The overlap tool (`?overlap=1`) — see each function's doc. */
+    overlapInputs, calcOverlap, overlapEvidence,
     /** Subset Save/Export (round-12 "Choose sets…") — see each function's doc. */
     choosableSets, subsetDataset,
     getCalibration, getCalibrationSettings, setCalFactors, getTfCalibration, setTfCalibration,
