@@ -59,6 +59,9 @@ the overlap's interval comes from a bootstrap over the lines. The pooled
 band's regime is the lines' majority, an 'undecided' line voting as
 'statistical'. ``evidence`` returns the arrays behind one band's estimate
 (correlation, calibration curve, peaks) for the app's evidence view.
+``looks_like_impulse`` says whether a force record is an impulse test (the
+time record the noise gate needs), and ``line_mobility`` returns the
+frequency axis and the mobility a line's estimate used.
 
 The statistical background is that of statistical energy analysis (Lyon
 1969) and of the ensemble statistics of random systems (Langley & Brown
@@ -164,6 +167,12 @@ not settle"."""
 
 BOOTSTRAP_DRAWS = 500
 """Bootstrap draws for the intervals that resample modes or lines."""
+
+IMPULSE_TOP_FRACTION = 0.01
+"""Fraction of a force record's loudest samples ``looks_like_impulse`` tests."""
+
+IMPULSE_ENERGY_SHARE = 0.5
+"""Share of a record's energy those loudest samples must hold to be an impulse."""
 
 T60_ETA = 3 * math.log(10) / math.pi
 """Loss factor from a reverberation time: ``eta = T60_ETA / (f*T60)``."""
@@ -970,6 +979,54 @@ def motion_per_newton(unit: str | None) -> tuple[str | None, float]:
     return _MOTIONS.get(motion, (None, float('nan')))
 
 
+def looks_like_impulse(force) -> bool:
+    """Say whether a force record looks like an impulse test.
+
+    An impulse puts at least ``IMPULSE_ENERGY_SHARE`` of its energy in the
+    loudest ``IMPULSE_TOP_FRACTION`` of its samples (at least one sample).
+    A noise-excited record's tail is response, not noise, so it cannot be
+    the noise gate's time record. Non-finite samples are ignored.
+
+    Returns True for an impulse-like record; False for an empty, all-zero
+    or all-non-finite one.
+
+    Args:
+        force: the force record, one value per sample.
+    """
+    x = np.asarray(force, dtype=float).ravel()
+    e = np.sort(x[np.isfinite(x)] ** 2)[::-1]
+    total = e.sum()
+    if e.size == 0 or not total > 0:
+        return False
+    return bool(e[:max(1, int(e.size * IMPULSE_TOP_FRACTION))].sum() / total
+                >= IMPULSE_ENERGY_SHARE)
+
+
+def line_mobility(result, line: int):
+    """Return the frequency axis and the mobility the estimate of a line used.
+
+    The mobility is calibrated, negated when the line's ``polarity_flipped``
+    is set, and NaN where bins were dropped.
+
+    Returns ``(f, Y)``: the frequency axis in Hz and the complex mobility.
+    Raises ValueError for a line that is not an index of ``result.lines``
+    (``'pooled'`` included) or for a result without its inputs.
+
+    Args:
+        result: an ``OverlapResult`` from ``estimate_overlap``.
+        line: the line's index in ``result.lines``.
+    """
+    if result._inputs is None:
+        raise ValueError("line_mobility needs a result from estimate_overlap")
+    n = len(result.lines)
+    if not (isinstance(line, (int, np.integer)) and not isinstance(line, bool)
+            and 0 <= line < n):
+        raise ValueError(f"line must be an index 0 to {n - 1} of the result's lines, "
+                         f"got {line!r}")
+    d = result._inputs['lines'][line]
+    return np.asarray(d['f']), np.asarray(d['Y'])
+
+
 def _line_unit(tf, ch):
     """The unit string of the line's TfData column, or None."""
     units = getattr(tf, 'units', None)
@@ -1550,8 +1607,8 @@ def estimate_overlap(tf_data, channel=0, *, measurement_type='acc', frf_kind='au
         band_decay: True to also fill ``eta_decay`` and ``eta_decay_trusted`` from the band decay of each line's impulse response (``analysis.calculate_damping_by_band``), a cross-check on the other routes; with ``pooled`` the pooled value in a band is the median of the lines' trusted values there.
         pooled: True to also pool the lines into ``OverlapResult.pooled``; they must be of one kind and on one frequency axis.
         modal_data: a ModalData fitted to the same structure, or None. It is a reference only and never changes the headline values: ``n_fit``, ``eta_fit`` and ``fit_count`` are filled in the bands it spans (``f_lo`` at least its lowest ``fn`` and ``f_hi`` at most its highest), whatever their regime; fitted modes in a band stop it being 'empty' for too few peaks; and ``alpha_fit`` with its interval reports the mode-shape kurtosis the fit suggests, which is never used in place of ``alpha``.
-        modal_channel: the fit's channel to read, or None for each line's own ``channel``.
-        time_data: the time record the TF was computed from: a TimeData for every line, a list of TimeData (or None) aligned with the lines, or None for no noise gate from a time record. Pass it only for an impulse test whose TF is one frame over the whole record: the noise floor is taken from the response's last DECAY_TAIL_FRACTION of the record, which is noise only after an impulse has decayed (a noise-excited record's tail is response), and it is scaled to the whole record's DFT, which a TF averaged over frames is not. The tail's linear trend (offset and slope) is removed first, so a DC-coupled channel's offset or a settling drift does not count as noise.
+        modal_channel: the fit's channel to read, or None for each line's own ``channel``; or a list or tuple aligned with the lines, each entry an int (that line's column of the fit) or None (the fit does not cover that line: no fitted modes for it).
+        time_data: the time record the TF was computed from: a TimeData for every line, a list of TimeData (or None) aligned with the lines, or None for no noise gate from a time record. Pass it only for an impulse test (see ``looks_like_impulse``) whose TF is one frame over the whole record: the noise floor is taken from the response's last DECAY_TAIL_FRACTION of the record, which is noise only after an impulse has decayed (a noise-excited record's tail is response), and it is scaled to the whole record's DFT, which a TF averaged over frames is not. The tail's linear trend (offset and slope) is removed first, so a DC-coupled channel's offset or a settling drift does not count as noise.
 
     Raises:
         ValueError: an unknown ``measurement_type``, ``fallback_type``,
@@ -1621,8 +1678,11 @@ def estimate_overlap(tf_data, channel=0, *, measurement_type='acc', frf_kind='au
     span = (f_lo[0], f_hi[-1])
 
     ratio = BAND_RATIOS[bands]
+    per_line_fit = isinstance(modal_channel, (list, tuple))
+    if per_line_fit and len(modal_channel) != len(specs):
+        raise ValueError(f"modal_channel has {len(modal_channel)} entries for {len(specs)} lines")
     lines, inputs, line_stats, gates = [], [], [], []
-    for (tf, ch, _), (label, f, df, H), td in zip(specs, data, records):
+    for i, ((tf, ch, _), (label, f, df, H), td) in enumerate(zip(specs, data, records)):
         sel = (f >= span[0]) & (f < span[1])
         rows = [(int(np.searchsorted(f, lo, side='left')), int(np.searchsorted(f, hi, side='left')))
                 for lo, hi in zip(f_lo, f_hi)]
@@ -1662,8 +1722,9 @@ def estimate_overlap(tf_data, channel=0, *, measurement_type='acc', frf_kind='au
             fraction >= KIND_UNDECIDED_FRACTION or fraction <= 1 - KIND_UNDECIDED_FRACTION))
         line.snr_db = snr
         fit_fn = np.zeros(0)
-        if modal_data is not None:
-            fit = _fit_modes(modal_data, ch if modal_channel is None else int(modal_channel))
+        mc = modal_channel[i] if per_line_fit else modal_channel
+        if modal_data is not None and not (per_line_fit and mc is None):
+            fit = _fit_modes(modal_data, ch if mc is None else int(mc))
             _fill_fit(line, fit, f_lo, f_hi)
             _fill_alpha(line, fit)
             fit_fn = fit[0]

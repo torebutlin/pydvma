@@ -880,3 +880,49 @@ def test_kind_between_point_and_transfer_is_flagged_undecided():          # R71
     assert pool.mass_reason == ("kind undecided in 1 of 2 lines: read as transfer; pass "
                                 "frf_kind='point' if they are point FRFs")
     assert ov.KIND_UNDECIDED_FRACTION == 0.6
+
+
+def test_looks_like_impulse():
+    t = np.arange(20000) / 10000.0
+    pulse = np.where(t < 0.002, np.sin(np.pi * t / 0.002), 0.0)
+    assert ov.looks_like_impulse(pulse)
+    assert not ov.looks_like_impulse(np.random.default_rng(0).standard_normal(20000))
+    assert not ov.looks_like_impulse(np.zeros(100))
+    assert not ov.looks_like_impulse(np.array([]))
+    assert ov.looks_like_impulse(np.r_[pulse, np.nan])     # non-finite samples ignored
+
+
+def _two_line_fit():
+    f, Y = ov.synthetic_frf(0.02, 0.02, (200, 4000), 1.0, rng=np.random.default_rng(5))
+    tf2 = ds.TfData(f, np.c_[Y, Y], None, options.MySettings(fs=2 * f[-1], channels=3),
+                    units=['(m/s)/N'] * 2, channel_cal_factors=np.ones(2))
+    md = ds.ModalData(settings=options.MySettings(fs=2 * f[-1], channels=3))
+    for fn in np.linspace(300.0, 3800.0, 25):     # rows: fn, zn, an x2, pn x2, rk x2, rm x2
+        md.add_mode([fn, 0.01, 1.0, 2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+    return tf2, md
+
+
+def test_modal_channel_list_reads_each_lines_own_column():
+    tf2, md = _two_line_fit()
+    r = ov.estimate_overlap([(tf2, 0), (tf2, 1)], modal_data=md, modal_channel=[None, 1])
+    assert np.all(np.isnan(r.lines[0].fit_count))           # None: no fit for line 0
+    assert np.any(np.isfinite(r.lines[1].fit_count))
+    one = ov.estimate_overlap([(tf2, 0), (tf2, 1)], modal_data=md, modal_channel=1)
+    np.testing.assert_array_equal(r.lines[1].fit_count, one.lines[1].fit_count)
+
+
+def test_modal_channel_list_of_the_wrong_length_is_refused():
+    tf2, md = _two_line_fit()
+    with pytest.raises(ValueError, match='modal_channel has 1 entries for 2 lines'):
+        ov.estimate_overlap([(tf2, 0), (tf2, 1)], modal_data=md, modal_channel=[0])
+
+
+def test_line_mobility_returns_the_estimates_own_mobility():
+    f, Y = ov.synthetic_frf(0.05, 0.02, (200, 4000), 1.0, rng=np.random.default_rng(3))
+    r = ov.estimate_overlap(_tf(f, -Y), measurement_type='vel')   # reversed point FRF
+    f2, Y2 = ov.line_mobility(r, 0)
+    assert r.lines[0].polarity_flipped
+    np.testing.assert_allclose(f2, f)
+    np.testing.assert_allclose(Y2[np.isfinite(Y2)], Y[np.isfinite(Y2)])
+    with pytest.raises(ValueError):
+        ov.line_mobility(r, 'pooled')

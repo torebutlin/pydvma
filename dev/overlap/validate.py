@@ -227,8 +227,7 @@ def impulse_record(td, tf):
     s = getattr(tf, 'settings', None)
     ch_in = getattr(s, 'ch_in', None) if s is not None else None
     x = np.asarray(td.time_data, dtype=float).reshape(len(td.time_data), -1)
-    e = np.sort(x[:, 0 if ch_in is None else int(ch_in)] ** 2)[::-1]
-    return e.sum() > 0 and e[:max(1, e.size // 100)].sum() / e.sum() >= 0.5
+    return ov.looks_like_impulse(x[:, 0 if ch_in is None else int(ch_in)])
 
 
 def fill_start(f, H):
