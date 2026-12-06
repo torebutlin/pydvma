@@ -8,6 +8,25 @@ consolidated in `dev/hardware-lessons-learnt.md` — read it before any
 sound-card or lab-PC work; TODO.md's hardware section lists what is
 still open.**
 
+As of 2026-12-06 (Mac; committed, NOT pushed; no CHANGELOG entry yet):
+**the overlap tool's web app is built behind `?overlap=1` and waits for
+Tore's review.** Spec `dev/plans/2026-12-04-overlap-tool-design.md`;
+core `pydvma/overlap.py` (experimental, not exported; validation
+`dev/2026-12-05-overlap-validation.md`); app plan
+`dev/plans/2026-12-06-overlap-app-plan.md`, round doc
+`dev/2026-12-06-overlap-app-round.md` (what landed, every decision,
+timings, the final review). An Overlap stage gives per-band modal
+overlap m, loss factor η, density n and mass M, with six regimes, five
+charts, a band-evidence view and CSV/PNG/PDF saves; docs pages exist but
+are out of the nav. **Task 12 (unhide: the tab, the nav, a CHANGELOG
+entry) runs only on Tore's yes.** Open for him: the core's mass interval
+understates its error at low mode count (round doc, Findings). Follow-ups
+in TODO.md "Overlap app follow-ups (2026-12-06)". NB the figure font
+(STIX Two Text subset) has no → ≥ ≤ ∞: printed text must stay inside
+`FIGURE_FONT_METRICS` (the overlap figures have a guard test). NB a vite
+dev server can serve a stale pre-bundled dep (504 "Outdated Optimize
+Dep", e.g. jspdf): restart the `webui-dev` launch entry.
+
 **v2.10.0 IS RELEASED END TO END (2026-12-01, Mac).** Tore uploaded
 with twine; PyPI's wheel and sdist are byte-identical to the verified
 build (sha256 e7a5e5c9… / dec2c73f…); master pushed (Pages serves the
