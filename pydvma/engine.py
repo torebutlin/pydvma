@@ -19,7 +19,15 @@ Array boundary convention (matches the JS ``NpyArray`` convention in
 Real arrays ravel; complex arrays interleave ``[re, im, re, im, ...]``. The
 JS side has one uniform decoder for both. Maths always runs here in pydvma —
 never reimplemented in JS.
+
+One piece of state exists, and it only saves time: the overlap ops keep the
+last ``OverlapResult`` they computed (``_OVERLAP_CACHE``, keyed by a hash of
+the whole request apart from the band and line asked about), so asking for
+a band's evidence right after the estimate does not repeat it. A miss, or a
+fresh host, just recomputes the same answer.
 """
+import dataclasses
+import hashlib
 import inspect
 import json
 import io
@@ -1464,6 +1472,371 @@ def calc_damping_bands(time_axis, time_data, n_channels, fs, ch, bands='octave',
             item['fit_db'] = _arr(b['fit_db'])
         res['band_data'].append(item)
     return res
+
+
+# --------------------------------------------------------------------------- #
+# Overlap: loss factor, modal overlap, density and mass band by band
+# --------------------------------------------------------------------------- #
+
+CURVE_MAX_POINTS = 4096
+"""Most points of a line's mobility curve sent to the app."""
+
+_OVERLAP_CACHE = {}
+"""The last request's ``{'key': str, 'value': (OverlapResult, time_record,
+pooled_refused)}``; empty before the first call. See the module docstring."""
+
+_OVERLAP_STALE = ('Overlap needs a newer engine: the loaded pydvma wheel has no '
+                  'overlap tool. Reload once builds settle.')
+
+# LineResult fields never sent: the band statistics and the direct field
+# (``Y_dir`` goes as ``y_dir_db``), which the app does not draw.
+_OVERLAP_SKIP = ('r', 's', 'Y_dir')
+
+
+def _overlap_module():
+    """Import ``pydvma.overlap``, or raise the stale-wheel error.
+
+    Raises:
+        ValueError: the module is missing, or lacks ``looks_like_impulse``
+            (an engine wheel older than the app).
+    """
+    try:
+        from pydvma import overlap
+    except Exception:
+        raise ValueError(_OVERLAP_STALE) from None
+    if not hasattr(overlap, 'looks_like_impulse'):
+        raise ValueError(_OVERLAP_STALE)
+    return overlap
+
+
+def _scalar(x):
+    """A scalar as JSON-clean Python: NaN to None, +/-inf to 'inf' / '-inf'.
+
+    Booleans, integers, strings and None pass through; numpy scalars become
+    Python ones.
+    """
+    if isinstance(x, (bool, np.bool_)):
+        return bool(x)
+    if isinstance(x, (int, np.integer)):
+        return int(x)
+    if isinstance(x, (float, np.floating)):
+        x = float(x)
+        if x != x:
+            return None
+        if x in (float('inf'), float('-inf')):
+            return 'inf' if x > 0 else '-inf'
+        return x
+    return x
+
+
+def _peak_curve(f, y, max_points):
+    """Decimate a curve to at most ``max_points`` points, keeping its peaks.
+
+    Unchanged when ``y.size <= max_points``. Otherwise ``max_points // 2``
+    buckets of consecutive bins each keep their minimum and their maximum,
+    in index order, so a narrow peak or notch survives. NaN bins are never
+    picked unless a whole bucket is NaN (then its first bin stands).
+
+    Returns ``(f, y)``, the decimated axis and values.
+
+    Args:
+        f: the frequency axis.
+        y: the values, one per bin.
+        max_points: the most points to return.
+    """
+    f = np.asarray(f, dtype=float)
+    y = np.asarray(y, dtype=float)
+    n = y.size
+    if n <= max_points:
+        return f, y
+    k = -(-n // max(1, max_points // 2))          # bins per bucket
+    nb = -(-n // k)
+    pad = np.full(nb * k, np.nan)
+    pad[:n] = y
+    b = pad.reshape(nb, k)
+    lo = np.where(np.isnan(b), np.inf, b).argmin(axis=1)
+    hi = np.where(np.isnan(b), -np.inf, b).argmax(axis=1)
+    base = np.arange(nb) * k
+    idx = np.unique(np.concatenate([base + lo, base + hi]))
+    return f[idx], y[idx]
+
+
+def _overlap_key(lines, settings, fit):
+    """Hash an overlap request: its settings, every line and the fit matrix.
+
+    Returns a hex digest (``hashlib.blake2b``) over ``settings`` as sorted
+    JSON, each line's label, unit and fit column and the bytes of every
+    array it carries, and the fit matrix's shape and bytes.
+
+    Args:
+        lines: the ``lines`` payload of the ops.
+        settings: a JSON-clean dict of the request's other arguments.
+        fit: the ``fit`` payload, or None.
+    """
+    h = hashlib.blake2b(digest_size=16)
+
+    def put(x):
+        h.update(repr(x).encode())
+        h.update(b'\x00')
+
+    def put_arr(a):
+        if a is None:
+            put(None)
+            return
+        a = np.ascontiguousarray(np.asarray(a, dtype=np.float64))
+        put(a.size)
+        h.update(a.tobytes())
+
+    put(json.dumps(settings, sort_keys=True))
+    for ln in lines:
+        put(_get(ln, 'label'))
+        put(_get(ln, 'unit'))
+        put(_get(ln, 'fit_column'))
+        put_arr(_get(ln, 'freq_axis'))
+        put_arr(_get(ln, 'tf'))
+        put_arr(_get(ln, 'coherence'))
+        t = _get(ln, 'time')
+        if t:
+            put(_get(t, 'fs'))
+            put_arr(_get(t, 'force'))
+            put_arr(_get(t, 'response'))
+        else:
+            put(None)
+    M = _get(fit, 'M') if fit else None
+    if M:
+        put(list(_get(M, 'shape') or []))
+        put_arr(_get(M, 'data'))
+    else:
+        put(None)
+    return h.hexdigest()
+
+
+def _overlap_inputs(overlap, lines, fit):
+    """Build the core's arguments from the app's line payloads.
+
+    Returns ``(tfs, records, modal_data, modal_channel, time_record)``:
+    one one-column ``TfData`` per line, the matching ``TimeData`` or None
+    (only for a record whose force looks like an impulse), a ``ModalData``
+    or None, the per-line fit columns (or None without a fit), and one bool
+    per line saying its record was used.
+
+    Args:
+        overlap: the ``pydvma.overlap`` module.
+        lines: the ``lines`` payload.
+        fit: the ``fit`` payload, or None.
+    """
+    tfs, records, used, columns = [], [], [], []
+    fs0 = None
+    for i, ln in enumerate(lines):
+        f = np.asarray(_get(ln, 'freq_axis'), dtype=np.float64).ravel()
+        H = _complex_grid(_get(ln, 'tf'), 1)
+        coh = _get(ln, 'coherence')
+        coh = None if coh is None else np.asarray(coh, dtype=np.float64).reshape(-1, 1)
+        fs = 2.0 * float(f[-1]) if f.size else 1.0
+        fs0 = fs if fs0 is None else fs0
+        st = _settings(fs, 2)
+        st.ch_in = 0
+        st.ch_out_set = [1]
+        unit = _get(ln, 'unit')
+        tf = datastructure.TfData(f, H, coh, st, units=None if unit is None else [unit],
+                                  test_name=_get(ln, 'label'))
+        tfs.append(tf)
+        rec = None
+        t = _get(ln, 'time')
+        if t:
+            force = np.asarray(_get(t, 'force'), dtype=np.float64).ravel()
+            resp = np.asarray(_get(t, 'response'), dtype=np.float64).ravel()
+            tfs_fs = float(_get(t, 'fs'))
+            if overlap.looks_like_impulse(force) and force.size == resp.size:
+                rec = datastructure.TimeData(np.arange(force.size) / tfs_fs,
+                                             np.column_stack([force, resp]),
+                                             _settings(tfs_fs, 2))
+        records.append(rec)
+        used.append(rec is not None)
+        col = _get(ln, 'fit_column')
+        columns.append(None if col is None else int(col))
+    md = None
+    M = _get(fit, 'M') if fit else None
+    if M:
+        md = _rebuild_modal(M, _settings(fs0 or 1.0, 1))
+    return tfs, records, md, (columns if md is not None else None), used
+
+
+def _overlap_result(lines, measurement_type, fallback_type, frf_kind, bands,
+                    spacing, alpha, band_decay, pooled, f_min, f_max, fit):
+    """Compute (or fetch from the cache) the overlap estimate of a request.
+
+    Returns ``(OverlapResult, time_record, pooled_refused)``. When ``pooled``
+    is asked for and the core refuses ("pooled needs ..."), the estimate is
+    recomputed unpooled and the core's message is returned as
+    ``pooled_refused``; every other error propagates.
+    """
+    overlap = _overlap_module()
+    lo, hi = _opt_float(f_min), _opt_float(f_max)
+    f_range = (lo, hi) if lo is not None and hi is not None else None
+    settings = {'measurement_type': measurement_type, 'fallback_type': fallback_type,
+                'frf_kind': frf_kind, 'bands': bands, 'spacing': spacing,
+                'alpha': float(alpha), 'band_decay': bool(band_decay),
+                'pooled': bool(pooled),
+                'f_range': None if f_range is None else list(f_range)}
+    key = _overlap_key(lines, settings, fit)
+    if _OVERLAP_CACHE.get('key') == key:
+        return _OVERLAP_CACHE['value']
+    tfs, records, md, columns, used = _overlap_inputs(overlap, lines, fit)
+    args = dict(channel=0, measurement_type=measurement_type, frf_kind=frf_kind,
+                bands=bands, f_range=f_range, spacing=spacing, alpha=float(alpha),
+                band_decay=bool(band_decay), modal_data=md, modal_channel=columns,
+                time_data=records, fallback_type=fallback_type)
+    refused = ''
+    try:
+        result = overlap.estimate_overlap(tfs, pooled=bool(pooled), **args)
+    except ValueError as e:
+        if not (pooled and str(e).startswith('pooled needs')):
+            raise
+        refused = str(e)
+        result = overlap.estimate_overlap(tfs, pooled=False, **args)
+    value = (result, used, refused)
+    _OVERLAP_CACHE.clear()
+    _OVERLAP_CACHE.update({'key': key, 'value': value})
+    return value
+
+
+def _overlap_out(x):
+    """Marshal a result value: arrays through ``_arr``, scalars through ``_scalar``.
+
+    Dicts recurse; lists and tuples recurse element by element (strings stay
+    strings); numpy scalars and Python scalars go through ``_scalar``.
+    """
+    if isinstance(x, dict):
+        return {str(k): _overlap_out(v) for k, v in x.items()}
+    if isinstance(x, np.ndarray):
+        return _arr(x)
+    if isinstance(x, (list, tuple)):
+        return [_overlap_out(v) for v in x]
+    return _scalar(x)
+
+
+def _overlap_line(overlap, result, line, k):
+    """One line's dict of the result, or the pooled one when ``k`` is None.
+
+    Every public ``LineResult`` field goes out under its name (``r``, ``s``
+    and ``Y_dir`` excepted) with ``y_dir_db`` added; a real line also gets
+    ``curve_f`` and ``curve_db``, its mobility in dB inside the result's
+    ``f_range`` decimated by ``_peak_curve``.
+    """
+    out = {}
+    for fld in dataclasses.fields(line):
+        if fld.name in _OVERLAP_SKIP or fld.name.startswith('_'):
+            continue
+        out[fld.name] = _overlap_out(getattr(line, fld.name))
+    with np.errstate(divide='ignore', invalid='ignore'):
+        out['y_dir_db'] = _arr(20.0 * np.log10(np.abs(np.asarray(line.Y_dir))))
+    if k is not None:
+        f, Y = overlap.line_mobility(result, k)
+        lo, hi = result.settings['f_range']
+        sel = (f >= lo) & (f <= hi)
+        with np.errstate(divide='ignore', invalid='ignore'):
+            db = 20.0 * np.log10(np.abs(Y[sel]))
+        cf, cdb = _peak_curve(f[sel], db, CURVE_MAX_POINTS)
+        out['curve_f'] = _arr(cf)
+        out['curve_db'] = _arr(cdb)
+    return out
+
+
+def calc_overlap(lines, measurement_type='auto', fallback_type='acc', frf_kind='auto',
+                 bands='third-octave', spacing='wl', alpha=3.0, band_decay=False,
+                 pooled=False, f_min=None, f_max=None, fit=None):
+    """Loss factor, modal overlap, modal density and mass band by band.
+
+    Wraps ``pydvma.overlap.estimate_overlap`` (experimental). Each entry of
+    ``lines`` is a dict: ``label``, ``freq_axis`` (float64), ``tf``
+    (float64, interleaved re/im, calibrated as displayed) and optionally
+    ``coherence`` (same length as ``freq_axis``), ``unit``, ``time``
+    (``{'fs', 'force', 'response'}``, used only when the force looks like an
+    impulse) and ``fit_column`` (the column of the fit that belongs to the
+    line). ``fit`` is None or ``{'M': <modal matrix>}``. ``f_range`` is
+    ``(f_min, f_max)`` only when both are finite.
+
+    Returns a dict: ``fc``, ``f_lo``, ``f_hi`` (arrays), ``bands``,
+    ``settings`` (JSON-clean), ``lines`` (one dict per line holding every
+    public ``LineResult`` field, plus ``y_dir_db``, ``curve_f`` and
+    ``curve_db``), ``pooled`` (one such dict without the curve, or None),
+    ``pooled_refused`` ('' or the core's reason pooling was refused, in
+    which case the result is the unpooled one) and ``time_record`` (one
+    bool per line, True when its time record was used).
+
+    Raises:
+        ValueError: the core refuses the request (other than pooling), or
+            the loaded wheel has no overlap tool.
+
+    Args:
+        lines: the line payloads described above.
+        measurement_type: 'auto', 'acc', 'vel' or 'dsp'.
+        fallback_type: the type 'auto' resolves to when the FRF suggests none.
+        frf_kind: 'auto', 'point' or 'transfer'.
+        bands: 'octave' or 'third-octave'.
+        spacing: 'wl', 'random' or 'even'.
+        alpha: mode-shape kurtosis.
+        band_decay: also estimate the loss factor from each band's decay.
+        pooled: also pool the lines (refused, with a reason, when they differ).
+        f_min: lower end of the band range in Hz, or None.
+        f_max: upper end of the band range in Hz, or None.
+        fit: None or ``{'M': <modal matrix>}``.
+    """
+    overlap = _overlap_module()
+    result, used, refused = _overlap_result(
+        lines, measurement_type, fallback_type, frf_kind, bands, spacing, alpha,
+        band_decay, pooled, f_min, f_max, fit)
+    return {
+        'fc': _arr(result.fc), 'f_lo': _arr(result.f_lo), 'f_hi': _arr(result.f_hi),
+        'bands': result.bands,
+        'settings': overlap._json(result.settings),
+        'lines': [_overlap_line(overlap, result, ln, k) for k, ln in enumerate(result.lines)],
+        'pooled': None if result.pooled is None else _overlap_line(overlap, result,
+                                                                   result.pooled, None),
+        'pooled_refused': refused,
+        'time_record': list(used),
+    }
+
+
+def calc_overlap_evidence(lines, band, line, measurement_type='auto', fallback_type='acc',
+                          frf_kind='auto', bands='third-octave', spacing='wl', alpha=3.0,
+                          band_decay=False, pooled=False, f_min=None, f_max=None, fit=None):
+    """The arrays behind one band's overlap estimate (``overlap.evidence``).
+
+    Takes the arguments of ``calc_overlap`` plus the band and line asked
+    about. The estimate comes from the engine's cache when the request is
+    the one ``calc_overlap`` just answered, and is recomputed otherwise.
+
+    Returns the evidence dict with arrays through ``_arr``, ``curve`` and
+    ``curve['others']`` as dicts of arrays and scalars through ``_scalar``.
+
+    Raises:
+        ValueError: the core refuses the request, or the band or line does
+            not exist.
+
+    Args:
+        lines: the line payloads of ``calc_overlap``.
+        band: the band's index.
+        line: the line's index, or 'pooled'.
+        measurement_type: 'auto', 'acc', 'vel' or 'dsp'.
+        fallback_type: the type 'auto' resolves to when the FRF suggests none.
+        frf_kind: 'auto', 'point' or 'transfer'.
+        bands: 'octave' or 'third-octave'.
+        spacing: 'wl', 'random' or 'even'.
+        alpha: mode-shape kurtosis.
+        band_decay: also estimate the loss factor from each band's decay.
+        pooled: also pool the lines.
+        f_min: lower end of the band range in Hz, or None.
+        f_max: upper end of the band range in Hz, or None.
+        fit: None or ``{'M': <modal matrix>}``.
+    """
+    overlap = _overlap_module()
+    result, _, _ = _overlap_result(
+        lines, measurement_type, fallback_type, frf_kind, bands, spacing, alpha,
+        band_decay, pooled, f_min, f_max, fit)
+    which = line if line == 'pooled' else int(line)
+    return _overlap_out(overlap.evidence(result, int(band), which))
 
 
 # --------------------------------------------------------------------------- #
