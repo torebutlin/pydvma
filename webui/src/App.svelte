@@ -47,6 +47,7 @@
   import { createModalStore } from './lib/stores/modal';
   import { createDampingStore } from './lib/stores/damping';
   import DampingPanel from './components/DampingPanel.svelte';
+  import OverlapView from './components/overlap/OverlapView.svelte';
   import DampingStartLine from './components/DampingStartLine.svelte';
   import type { BandKind, Weighting } from './lib/analysis/acoustics';
   import { buildPlotModel, isAutoPowerMode, type FreqMode, type SetArrays, type VisibleLine } from './lib/plot/model';
@@ -1852,6 +1853,11 @@
       {#if $activeStage === 'live'}
         <div class="plot-host">
           <LiveScope {monitor} />
+        </div>
+      {:else if $activeStage === 'overlap' && overlap && overlapController}
+        <div class="plot-host">
+          <OverlapView {overlap} controller={overlapController}
+            onsavefile={saveDampingFile} notify={notifyDamping} />
         </div>
       {:else if !hasData}
         <div class="empty-state">
