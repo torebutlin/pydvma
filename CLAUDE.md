@@ -8,9 +8,11 @@ consolidated in `dev/hardware-lessons-learnt.md` — read it before any
 sound-card or lab-PC work; TODO.md's hardware section lists what is
 still open.**
 
-As of 2026-12-06 (Mac; committed, NOT pushed; no CHANGELOG entry yet):
-**the overlap tool's web app is built behind `?overlap=1` and waits for
-Tore's review.** Spec `dev/plans/2026-12-04-overlap-tool-design.md`;
+As of 2026-12-06 (Mac; PUSHED 2026-12-07 on Tore's "hidden online would
+be fine", so Pages serves it at `/pydvma/app/?overlap=1` and the two docs
+pages at `web-logger/overlap/` and `api/overlap/`, out of the nav; no
+CHANGELOG entry yet): **the overlap tool's web app is built behind
+`?overlap=1` and waits for Tore's review.** Spec `dev/plans/2026-12-04-overlap-tool-design.md`;
 core `pydvma/overlap.py` (experimental, not exported; validation
 `dev/2026-12-05-overlap-validation.md`); app plan
 `dev/plans/2026-12-06-overlap-app-plan.md`, round doc
